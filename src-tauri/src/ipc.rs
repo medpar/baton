@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use baton_engine::{Command, EngineHandle, Snapshot};
 use interprocess::local_socket::tokio::{Stream, prelude::*};
-use interprocess::local_socket::{
-    GenericFilePath, GenericNamespaced, ListenerOptions, Name, ToFsName, ToNsName,
-};
+#[cfg(unix)]
+use interprocess::local_socket::{GenericFilePath, ToFsName};
+#[cfg(windows)]
+use interprocess::local_socket::{GenericNamespaced, ToNsName};
+use interprocess::local_socket::{ListenerOptions, Name};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -19,6 +21,10 @@ pub enum Request {
     Command(Command),
     Status,
     Open(Option<String>),
+    /// Check for an update; install it (and restart) when `install` is set.
+    Update {
+        install: bool,
+    },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -101,6 +107,36 @@ async fn handle(conn: Stream, engine: EngineHandle, app: AppHandle) {
             reply(&engine.snapshot(), true, "Opened Baton settings".into())
         }
         Ok(Request::Command(cmd)) => run_command(&engine, cmd).await,
+        Ok(Request::Update { install }) => {
+            let s = engine.snapshot();
+            match crate::update::check(&app).await {
+                Ok(info) if info.available && install => {
+                    let v = info.version.clone().unwrap_or_default();
+                    let h = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = crate::update::install(&h).await {
+                            tracing::warn!("update failed: {e}");
+                        }
+                    });
+                    reply(
+                        &s,
+                        true,
+                        format!("Installing Baton {v}; it restarts by itself"),
+                    )
+                }
+                Ok(info) if info.available => reply(
+                    &s,
+                    true,
+                    format!(
+                        "Baton {} is available (you have {})",
+                        info.version.unwrap_or_default(),
+                        info.current
+                    ),
+                ),
+                Ok(info) => reply(&s, true, format!("Baton {} is up to date", info.current)),
+                Err(e) => reply(&s, false, format!("Update check failed: {e}")),
+            }
+        }
         Err(e) => Reply {
             ok: false,
             message: format!("bad request: {e}"),
