@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Baton connects to your other computers on the local network to pass the keyboard, mouse, monitor and clipboard between them.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_baton._udp</string>
+  </array>
+</dict>
+</plist>
