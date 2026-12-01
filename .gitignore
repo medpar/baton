@@ -1,0 +1,11 @@
+/target
+node_modules/
+/dist
+/ui/dist
+.DS_Store
+*.p12
+*.key
+*.pem
+.env
+/src-tauri/gen/schemas
+/scratch
