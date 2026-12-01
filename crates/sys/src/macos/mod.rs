@@ -140,7 +140,114 @@ fn display_name_for(entry: u32) -> Option<String> {
     }
 }
 
+fn registry_string(f: impl FnOnce(*mut std::ffi::c_char) -> i32, len: usize) -> Option<String> {
+    let mut buf = vec![0 as std::ffi::c_char; len];
+    if f(buf.as_mut_ptr()) != 0 {
+        return None;
+    }
+    // SAFETY: IOKit wrote a NUL-terminated string into `buf`.
+    Some(
+        unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+/// Index N of the `dcpextN` coprocessor an IOAVService hangs off.
+fn av_ext_index(service: u32) -> Option<String> {
+    let mut cur = service;
+    let mut found = None;
+    // SAFETY: walking parents; every parent returned is released once.
+    unsafe {
+        for _ in 0..12 {
+            let mut parent = 0u32;
+            if IORegistryEntryGetParentEntry(cur, c"IOService".as_ptr(), &mut parent) != 0 {
+                break;
+            }
+            if cur != service {
+                IOObjectRelease(cur);
+            }
+            cur = parent;
+            let name = registry_string(|b| IORegistryEntryGetName(cur, b), 128)
+                .unwrap_or_default()
+                .to_lowercase();
+            if let Some(pos) = name.find("dcpext") {
+                found = Some(
+                    name[pos + 6..]
+                        .chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>(),
+                );
+                break;
+            }
+        }
+        if cur != service {
+            IOObjectRelease(cur);
+        }
+    }
+    found
+}
+
+/// Product names of external displays keyed by their `dispextN` index.
+fn external_display_names() -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    // SAFETY: standard IOKit iteration; every object is released.
+    unsafe {
+        let mut iter = 0u32;
+        if IOServiceGetMatchingServices(
+            kIOMainPortDefault,
+            IOServiceMatching(c"IOMobileFramebufferShim".as_ptr()),
+            &mut iter,
+        ) != 0
+        {
+            return out;
+        }
+        loop {
+            let s = IOIteratorNext(iter);
+            if s == 0 {
+                break;
+            }
+            let path =
+                registry_string(|b| IORegistryEntryGetPath(s, c"IOService".as_ptr(), b), 512)
+                    .unwrap_or_default();
+            if let Some(pos) = path.find("dispext") {
+                let idx: String = path[pos + 7..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                let key = cfstr("DisplayAttributes");
+                let v = IORegistryEntrySearchCFProperty(
+                    s,
+                    c"IOService".as_ptr(),
+                    key.as_concrete_TypeRef(),
+                    kCFAllocatorDefault,
+                    kIORegistryIterateRecursively,
+                );
+                if !v.is_null() {
+                    let attrs = CFType::wrap_under_create_rule(v);
+                    let name = attrs.downcast::<CFDictionary>().and_then(|d| {
+                        let pa = d.find(cfstr("ProductAttributes").as_CFTypeRef().cast())?;
+                        let pa = CFType::wrap_under_get_rule(*pa as CFTypeRef)
+                            .downcast::<CFDictionary>()?;
+                        let n = pa.find(cfstr("ProductName").as_CFTypeRef().cast())?;
+                        CFType::wrap_under_get_rule(*n as CFTypeRef)
+                            .downcast::<CFString>()
+                            .map(|s| s.to_string())
+                    });
+                    if let Some(n) = name {
+                        out.insert(idx, n);
+                    }
+                }
+            }
+            IOObjectRelease(s);
+        }
+        IOObjectRelease(iter);
+    }
+    out
+}
+
 fn av_services() -> Vec<AvService> {
+    let names = external_display_names();
     let mut out = Vec::new();
     // SAFETY: standard IOKit iteration; every object is released.
     unsafe {
@@ -178,8 +285,10 @@ fn av_services() -> Vec<AvService> {
                 let av = IOAVServiceCreateWithService(kCFAllocatorDefault, s);
                 if !av.is_null() {
                     idx += 1;
-                    let name =
-                        display_name_for(s).unwrap_or_else(|| format!("External Display {idx}"));
+                    let name = av_ext_index(s)
+                        .and_then(|i| names.get(&i).cloned())
+                        .or_else(|| display_name_for(s))
+                        .unwrap_or_else(|| format!("External Display {idx}"));
                     out.push(AvService { name, service: av });
                 }
             }

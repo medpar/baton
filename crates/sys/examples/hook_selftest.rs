@@ -160,7 +160,15 @@ fn main() {
     } else {
         edge.is_some_and(|c| c.side == Side::Right)
     };
-    let ok = hotkey_ok && edge_ok && fwd == 2;
+    // Behind the lock screen macOS enables Secure Input: no app sees keys.
+    let keys_hidden = platform::secure_input_active() || platform::screen_locked();
+    if keys_hidden && (!hotkey_ok || fwd != 2) {
+        println!(
+            "keyboard tests skipped: screen locked / Secure Input on (macOS hides keys from all apps)"
+        );
+    }
+    let keys_ok = keys_hidden || (hotkey_ok && fwd == 2);
+    let ok = keys_ok && edge_ok;
     println!(
         "{}",
         if ok {
@@ -172,7 +180,188 @@ fn main() {
     std::process::exit(if ok { 0 } else { 1 });
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn main() {
-    println!("macOS only");
+    use std::time::Duration;
+
+    use baton_core::edge::EdgeParams;
+    use baton_core::geometry::{Layout, Side};
+    use baton_core::keys::{Hotkey, k};
+    use baton_sys::hook::{HookConfig, HookEvent, HookShared};
+    use baton_sys::platform;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+        KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
+        MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+
+    fn send(i: INPUT) {
+        // SAFETY: one valid INPUT.
+        unsafe { SendInput(1, &i, size_of::<INPUT>() as i32) };
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    // Synthetic "physical" key (dwExtraInfo 0, so Baton treats it as real).
+    let key = |scan: u16, ext: bool, down: bool| {
+        let mut flags = KEYEVENTF_SCANCODE;
+        if ext {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if !down {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        send(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: 0,
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        });
+    };
+    let move_abs = |x: f64, y: f64| {
+        // SAFETY: plain metric queries.
+        let (vx, vy, vw, vh) = unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            )
+        };
+        let nx = (((x - vx as f64) * 65535.0) / (vw - 1).max(1) as f64).round() as i32;
+        let ny = (((y - vy as f64) * 65535.0) / (vh - 1).max(1) as f64).round() as i32;
+        send(INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: nx,
+                    dy: ny,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        });
+    };
+
+    let shared = HookShared::new();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut hook = platform::start_hook(shared.clone(), tx).expect("low-level hooks");
+    let displays = platform::displays();
+    println!(
+        "displays: {:?}",
+        displays
+            .iter()
+            .map(|d| (d.name.clone(), d.rect, d.scale))
+            .collect::<Vec<_>>()
+    );
+    let layout = Layout::new(displays.clone());
+    let hk: Hotkey = "Ctrl+Alt+Super+F19".parse().unwrap();
+    shared.set_config(HookConfig {
+        layout: layout.clone(),
+        armed: vec![Side::Right],
+        params: EdgeParams {
+            cooldown_ms: 0,
+            ..EdgeParams::default()
+        },
+        require_modifier: None,
+        hotkeys: vec![hk],
+    });
+    let mut drain = || {
+        let mut v = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            v.push(e);
+        }
+        v
+    };
+    std::thread::sleep(Duration::from_millis(200));
+
+    // 1. Hotkey Ctrl+Alt+Win+F19 (scan codes: LCtrl 1D, LAlt 38, LWin E0 5B, F19 6A).
+    key(0x1D, false, true);
+    key(0x38, false, true);
+    key(0x5B, true, true);
+    key(0x6A, false, true);
+    key(0x6A, false, false);
+    key(0x5B, true, false);
+    key(0x38, false, false);
+    key(0x1D, false, false);
+    std::thread::sleep(Duration::from_millis(150));
+    let hotkey_ok = drain().iter().any(|e| *e == HookEvent::Hotkey(hk));
+    println!("hotkey Ctrl+Alt+Win+F19 detected: {hotkey_ok}");
+
+    // 2. Edge: approach the right edge of the desktop.
+    shared.set_edges_enabled(true);
+    let b = layout.bounds();
+    let y = b.y + b.h / 2.0;
+    move_abs(b.right() - 120.0, y);
+    move_abs(b.right() - 40.0, y);
+    move_abs(b.right() - 1.0, y);
+    std::thread::sleep(Duration::from_millis(150));
+    let edge = drain().iter().find_map(|e| {
+        if let HookEvent::Edge(c) = e {
+            Some(*c)
+        } else {
+            None
+        }
+    });
+    println!(
+        "edge crossing detected: {:?}",
+        edge.map(|c| (c.side, (c.t * 100.0).round() / 100.0))
+    );
+    shared.set_edges_enabled(false);
+
+    // 3. Forwarding: F18 (scan 69) is swallowed and forwarded.
+    shared.set_forwarding(true, false);
+    key(0x69, false, true);
+    key(0x69, false, false);
+    std::thread::sleep(Duration::from_millis(150));
+    let fwd = drain()
+        .iter()
+        .filter(|e| matches!(e, HookEvent::Input(_)))
+        .count();
+    println!("forwarded key events: {fwd} (expected 2)");
+
+    // 4. Baton's own injected input must not be forwarded again.
+    let mut inj = platform::Injector::new().expect("injector");
+    inj.key(k::F1, true);
+    inj.key(k::F1, false);
+    std::thread::sleep(Duration::from_millis(150));
+    shared.set_forwarding(false, false);
+    let echoed = drain()
+        .iter()
+        .filter(|e| matches!(e, HookEvent::Input(_)))
+        .count();
+    println!("own injected keys re-forwarded: {echoed} (expected 0)");
+
+    println!(
+        "idle seconds: {:.1}, screen locked: {}",
+        platform::idle_seconds(),
+        platform::screen_locked()
+    );
+    hook.stop();
+    let edge_ok = displays.is_empty() || edge.is_some_and(|c| c.side == Side::Right);
+    let ok = hotkey_ok && edge_ok && fwd == 2 && echoed == 0;
+    println!(
+        "{}",
+        if ok {
+            "SELFTEST PASSED"
+        } else {
+            "SELFTEST FAILED"
+        }
+    );
+    std::process::exit(if ok { 0 } else { 1 });
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn main() {
+    println!("macOS and Windows only");
 }
