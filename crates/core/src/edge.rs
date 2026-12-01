@@ -86,7 +86,12 @@ pub struct EdgeDetector {
 
 impl EdgeDetector {
     /// Build a detector for `layout` with crossings enabled on `armed` sides.
-    pub fn new(layout: &Layout, armed: &[Side], params: EdgeParams, require_modifier: bool) -> Self {
+    pub fn new(
+        layout: &Layout,
+        armed: &[Side],
+        params: EdgeParams,
+        require_modifier: bool,
+    ) -> Self {
         let mut flags = [false; 4];
         for s in armed {
             flags[s.index()] = true;
@@ -133,7 +138,11 @@ impl EdgeDetector {
                 continue;
             }
             for s in &self.segments[side.index()] {
-                let (perp, along) = if side.is_vertical_edge() { (p.x, p.y) } else { (p.y, p.x) };
+                let (perp, along) = if side.is_vertical_edge() {
+                    (p.x, p.y)
+                } else {
+                    (p.y, p.x)
+                };
                 let edge = match side {
                     Side::Left | Side::Top => s.fixed,
                     Side::Right | Side::Bottom => s.fixed - 1.0,
@@ -165,7 +174,12 @@ impl EdgeDetector {
             if !self.armed[side.index()] {
                 continue;
             }
-            if let Some(c) = contact_on(&self.segments[side.index()], side, s.pos, self.params.tolerance) {
+            if let Some(c) = contact_on(
+                &self.segments[side.index()],
+                side,
+                s.pos,
+                self.params.tolerance,
+            ) {
                 hit = Some((side, c));
                 break;
             }
@@ -189,7 +203,12 @@ impl EdgeDetector {
 
         let same_contact = matches!(self.contact, Some(c) if c.side == side);
         if !same_contact {
-            self.contact = Some(Contact { side, since_ms: s.t_ms, outward_seen: false, approach_velocity: approach.max(0.0) });
+            self.contact = Some(Contact {
+                side,
+                since_ms: s.t_ms,
+                outward_seen: false,
+                approach_velocity: approach.max(0.0),
+            });
         }
         let c = self.contact.as_mut().expect("contact set above");
         if push > 0.0 || approach > 0.0 {
@@ -218,12 +237,17 @@ impl EdgeDetector {
             return None;
         }
         let held = s.t_ms.saturating_sub(c.since_ms);
-        let flick = self.params.flick_velocity > 0.0 && c.approach_velocity >= self.params.flick_velocity;
+        let flick =
+            self.params.flick_velocity > 0.0 && c.approach_velocity >= self.params.flick_velocity;
         if held >= self.params.delay_ms || flick {
             self.rearmed = false;
             self.last_trigger_ms = Some(s.t_ms);
             self.contact = None;
-            return Some(Crossing { side, t: contact.t, pos: s.pos });
+            return Some(Crossing {
+                side,
+                t: contact.t,
+                pos: s.pos,
+            });
         }
         None
     }
@@ -246,7 +270,13 @@ mod tests {
     }
 
     fn sample(x: f64, y: f64, t: u64) -> EdgeSample {
-        EdgeSample { pos: Point::new(x, y), delta: None, t_ms: t, buttons_down: false, modifier_held: false }
+        EdgeSample {
+            pos: Point::new(x, y),
+            delta: None,
+            t_ms: t,
+            buttons_down: false,
+            modifier_held: false,
+        }
     }
 
     #[test]
@@ -286,7 +316,10 @@ mod tests {
 
     #[test]
     fn delay_requires_holding() {
-        let p = EdgeParams { delay_ms: 200, ..EdgeParams::default() };
+        let p = EdgeParams {
+            delay_ms: 200,
+            ..EdgeParams::default()
+        };
         let mut d = EdgeDetector::new(&layout(), &[Side::Right], p, false);
         d.feed(sample(1900.0, 500.0, 0));
         assert!(d.feed(sample(1919.0, 500.0, 10)).is_none());
@@ -300,7 +333,11 @@ mod tests {
 
     #[test]
     fn flick_bypasses_delay() {
-        let p = EdgeParams { delay_ms: 500, flick_velocity: 2000.0, ..EdgeParams::default() };
+        let p = EdgeParams {
+            delay_ms: 500,
+            flick_velocity: 2000.0,
+            ..EdgeParams::default()
+        };
         let mut d = EdgeDetector::new(&layout(), &[Side::Right], p, false);
         d.feed(sample(1800.0, 500.0, 0));
         // 119 px in 20 ms = 5950 px/s
@@ -342,7 +379,12 @@ mod tests {
 
     #[test]
     fn cooldown_after_disarm() {
-        let mut d = EdgeDetector::new(&layout(), &[Side::Left, Side::Right], EdgeParams::default(), false);
+        let mut d = EdgeDetector::new(
+            &layout(),
+            &[Side::Left, Side::Right],
+            EdgeParams::default(),
+            false,
+        );
         d.disarm_until_away(1000);
         // Arrived next to the left edge: pushing does nothing until rearmed.
         let mut s = sample(2.0, 500.0, 1100);

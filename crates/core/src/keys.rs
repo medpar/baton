@@ -33,7 +33,11 @@ impl Key {
     }
     /// Bit 0..7 for LCtrl..RGUI.
     fn modifier_index(self) -> Option<u8> {
-        if self.is_modifier() { Some((self.usage() - 0xE0) as u8) } else { None }
+        if self.is_modifier() {
+            Some((self.usage() - 0xE0) as u8)
+        } else {
+            None
+        }
     }
 }
 
@@ -142,7 +146,10 @@ impl ModState {
     }
     /// Modifier keys currently held, as keys.
     pub fn held(&self) -> Vec<Key> {
-        (0..8u16).filter(|i| self.0 & (1 << i) != 0).map(|i| Key::kb(0xE0 + i)).collect()
+        (0..8u16)
+            .filter(|i| self.0 & (1 << i) != 0)
+            .map(|i| Key::kb(0xE0 + i))
+            .collect()
     }
 }
 
@@ -151,26 +158,122 @@ impl ModState {
 // ---------------------------------------------------------------------------
 
 const MAC_TABLE: &[(u16, u16)] = &[
-    (0x00, 0x04), (0x01, 0x16), (0x02, 0x07), (0x03, 0x09), (0x04, 0x0B), (0x05, 0x0A),
-    (0x06, 0x1D), (0x07, 0x1B), (0x08, 0x06), (0x09, 0x19), (0x0A, 0x64), (0x0B, 0x05),
-    (0x0C, 0x14), (0x0D, 0x1A), (0x0E, 0x08), (0x0F, 0x15), (0x10, 0x1C), (0x11, 0x17),
-    (0x12, 0x1E), (0x13, 0x1F), (0x14, 0x20), (0x15, 0x21), (0x16, 0x23), (0x17, 0x22),
-    (0x18, 0x2E), (0x19, 0x26), (0x1A, 0x24), (0x1B, 0x2D), (0x1C, 0x25), (0x1D, 0x27),
-    (0x1E, 0x30), (0x1F, 0x12), (0x20, 0x18), (0x21, 0x2F), (0x22, 0x0C), (0x23, 0x13),
-    (0x24, 0x28), (0x25, 0x0F), (0x26, 0x0D), (0x27, 0x34), (0x28, 0x0E), (0x29, 0x33),
-    (0x2A, 0x31), (0x2B, 0x36), (0x2C, 0x38), (0x2D, 0x11), (0x2E, 0x10), (0x2F, 0x37),
-    (0x30, 0x2B), (0x31, 0x2C), (0x32, 0x35), (0x33, 0x2A), (0x35, 0x29), (0x36, 0xE7),
-    (0x37, 0xE3), (0x38, 0xE1), (0x39, 0x39), (0x3A, 0xE2), (0x3B, 0xE0), (0x3C, 0xE5),
-    (0x3D, 0xE6), (0x3E, 0xE4), (0x40, 0x6C), (0x41, 0x63), (0x43, 0x55), (0x45, 0x57),
-    (0x47, 0x53), (0x4B, 0x54), (0x4C, 0x58), (0x4E, 0x56), (0x4F, 0x6D), (0x50, 0x6E),
-    (0x51, 0x67), (0x52, 0x62), (0x53, 0x59), (0x54, 0x5A), (0x55, 0x5B), (0x56, 0x5C),
-    (0x57, 0x5D), (0x58, 0x5E), (0x59, 0x5F), (0x5A, 0x6F), (0x5B, 0x60), (0x5C, 0x61),
-    (0x5D, 0x89), (0x5E, 0x87), (0x5F, 0x85), (0x60, 0x3E), (0x61, 0x3F), (0x62, 0x40),
-    (0x63, 0x3C), (0x64, 0x41), (0x65, 0x42), (0x66, 0x91), (0x67, 0x44), (0x68, 0x90),
-    (0x69, 0x68), (0x6A, 0x6B), (0x6B, 0x69), (0x6D, 0x43), (0x6E, 0x65), (0x6F, 0x45),
-    (0x71, 0x6A), (0x72, 0x49), (0x73, 0x4A), (0x74, 0x4B), (0x75, 0x4C), (0x76, 0x3D),
-    (0x77, 0x4D), (0x78, 0x3B), (0x79, 0x4E), (0x7A, 0x3A), (0x7B, 0x50), (0x7C, 0x4F),
-    (0x7D, 0x51), (0x7E, 0x52),
+    (0x00, 0x04),
+    (0x01, 0x16),
+    (0x02, 0x07),
+    (0x03, 0x09),
+    (0x04, 0x0B),
+    (0x05, 0x0A),
+    (0x06, 0x1D),
+    (0x07, 0x1B),
+    (0x08, 0x06),
+    (0x09, 0x19),
+    (0x0A, 0x64),
+    (0x0B, 0x05),
+    (0x0C, 0x14),
+    (0x0D, 0x1A),
+    (0x0E, 0x08),
+    (0x0F, 0x15),
+    (0x10, 0x1C),
+    (0x11, 0x17),
+    (0x12, 0x1E),
+    (0x13, 0x1F),
+    (0x14, 0x20),
+    (0x15, 0x21),
+    (0x16, 0x23),
+    (0x17, 0x22),
+    (0x18, 0x2E),
+    (0x19, 0x26),
+    (0x1A, 0x24),
+    (0x1B, 0x2D),
+    (0x1C, 0x25),
+    (0x1D, 0x27),
+    (0x1E, 0x30),
+    (0x1F, 0x12),
+    (0x20, 0x18),
+    (0x21, 0x2F),
+    (0x22, 0x0C),
+    (0x23, 0x13),
+    (0x24, 0x28),
+    (0x25, 0x0F),
+    (0x26, 0x0D),
+    (0x27, 0x34),
+    (0x28, 0x0E),
+    (0x29, 0x33),
+    (0x2A, 0x31),
+    (0x2B, 0x36),
+    (0x2C, 0x38),
+    (0x2D, 0x11),
+    (0x2E, 0x10),
+    (0x2F, 0x37),
+    (0x30, 0x2B),
+    (0x31, 0x2C),
+    (0x32, 0x35),
+    (0x33, 0x2A),
+    (0x35, 0x29),
+    (0x36, 0xE7),
+    (0x37, 0xE3),
+    (0x38, 0xE1),
+    (0x39, 0x39),
+    (0x3A, 0xE2),
+    (0x3B, 0xE0),
+    (0x3C, 0xE5),
+    (0x3D, 0xE6),
+    (0x3E, 0xE4),
+    (0x40, 0x6C),
+    (0x41, 0x63),
+    (0x43, 0x55),
+    (0x45, 0x57),
+    (0x47, 0x53),
+    (0x4B, 0x54),
+    (0x4C, 0x58),
+    (0x4E, 0x56),
+    (0x4F, 0x6D),
+    (0x50, 0x6E),
+    (0x51, 0x67),
+    (0x52, 0x62),
+    (0x53, 0x59),
+    (0x54, 0x5A),
+    (0x55, 0x5B),
+    (0x56, 0x5C),
+    (0x57, 0x5D),
+    (0x58, 0x5E),
+    (0x59, 0x5F),
+    (0x5A, 0x6F),
+    (0x5B, 0x60),
+    (0x5C, 0x61),
+    (0x5D, 0x89),
+    (0x5E, 0x87),
+    (0x5F, 0x85),
+    (0x60, 0x3E),
+    (0x61, 0x3F),
+    (0x62, 0x40),
+    (0x63, 0x3C),
+    (0x64, 0x41),
+    (0x65, 0x42),
+    (0x66, 0x91),
+    (0x67, 0x44),
+    (0x68, 0x90),
+    (0x69, 0x68),
+    (0x6A, 0x6B),
+    (0x6B, 0x69),
+    (0x6D, 0x43),
+    (0x6E, 0x65),
+    (0x6F, 0x45),
+    (0x71, 0x6A),
+    (0x72, 0x49),
+    (0x73, 0x4A),
+    (0x74, 0x4B),
+    (0x75, 0x4C),
+    (0x76, 0x3D),
+    (0x77, 0x4D),
+    (0x78, 0x3B),
+    (0x79, 0x4E),
+    (0x7A, 0x3A),
+    (0x7B, 0x50),
+    (0x7C, 0x4F),
+    (0x7D, 0x51),
+    (0x7E, 0x52),
 ];
 
 /// Extra HID -> mac mappings for keys without a direct Mac equivalent.
@@ -202,7 +305,10 @@ pub fn from_mac(code: u16) -> Option<Key> {
         0x4A => return Some(k::MUTE),
         _ => {}
     }
-    MAC_TABLE.iter().find(|(m, _)| *m == code).map(|(_, h)| Key::kb(*h))
+    MAC_TABLE
+        .iter()
+        .find(|(m, _)| *m == code)
+        .map(|(_, h)| Key::kb(*h))
 }
 
 pub fn to_mac(key: Key) -> Option<u16> {
@@ -232,37 +338,130 @@ pub fn to_mac_media(key: Key) -> Option<u16> {
 
 /// (HID usage, scan code, extended)
 const WIN_TABLE: &[(u16, u16, bool)] = &[
-    (0x04, 0x1E, false), (0x05, 0x30, false), (0x06, 0x2E, false), (0x07, 0x20, false),
-    (0x08, 0x12, false), (0x09, 0x21, false), (0x0A, 0x22, false), (0x0B, 0x23, false),
-    (0x0C, 0x17, false), (0x0D, 0x24, false), (0x0E, 0x25, false), (0x0F, 0x26, false),
-    (0x10, 0x32, false), (0x11, 0x31, false), (0x12, 0x18, false), (0x13, 0x19, false),
-    (0x14, 0x10, false), (0x15, 0x13, false), (0x16, 0x1F, false), (0x17, 0x14, false),
-    (0x18, 0x16, false), (0x19, 0x2F, false), (0x1A, 0x11, false), (0x1B, 0x2D, false),
-    (0x1C, 0x15, false), (0x1D, 0x2C, false), (0x1E, 0x02, false), (0x1F, 0x03, false),
-    (0x20, 0x04, false), (0x21, 0x05, false), (0x22, 0x06, false), (0x23, 0x07, false),
-    (0x24, 0x08, false), (0x25, 0x09, false), (0x26, 0x0A, false), (0x27, 0x0B, false),
-    (0x28, 0x1C, false), (0x29, 0x01, false), (0x2A, 0x0E, false), (0x2B, 0x0F, false),
-    (0x2C, 0x39, false), (0x2D, 0x0C, false), (0x2E, 0x0D, false), (0x2F, 0x1A, false),
-    (0x30, 0x1B, false), (0x31, 0x2B, false), (0x33, 0x27, false), (0x34, 0x28, false),
-    (0x35, 0x29, false), (0x36, 0x33, false), (0x37, 0x34, false), (0x38, 0x35, false),
-    (0x39, 0x3A, false), (0x3A, 0x3B, false), (0x3B, 0x3C, false), (0x3C, 0x3D, false),
-    (0x3D, 0x3E, false), (0x3E, 0x3F, false), (0x3F, 0x40, false), (0x40, 0x41, false),
-    (0x41, 0x42, false), (0x42, 0x43, false), (0x43, 0x44, false), (0x44, 0x57, false),
-    (0x45, 0x58, false), (0x46, 0x37, true), (0x47, 0x46, false), (0x49, 0x52, true),
-    (0x4A, 0x47, true), (0x4B, 0x49, true), (0x4C, 0x53, true), (0x4D, 0x4F, true),
-    (0x4E, 0x51, true), (0x4F, 0x4D, true), (0x50, 0x4B, true), (0x51, 0x50, true),
-    (0x52, 0x48, true), (0x54, 0x35, true), (0x55, 0x37, false), (0x56, 0x4A, false),
-    (0x57, 0x4E, false), (0x58, 0x1C, true), (0x59, 0x4F, false), (0x5A, 0x50, false),
-    (0x5B, 0x51, false), (0x5C, 0x4B, false), (0x5D, 0x4C, false), (0x5E, 0x4D, false),
-    (0x5F, 0x47, false), (0x60, 0x48, false), (0x61, 0x49, false), (0x62, 0x52, false),
-    (0x63, 0x53, false), (0x64, 0x56, false), (0x65, 0x5D, true), (0x67, 0x59, false),
-    (0x68, 0x64, false), (0x69, 0x65, false), (0x6A, 0x66, false), (0x6B, 0x67, false),
-    (0x6C, 0x68, false), (0x6D, 0x69, false), (0x6E, 0x6A, false), (0x6F, 0x6B, false),
-    (0x70, 0x6C, false), (0x71, 0x6D, false), (0x72, 0x6E, false), (0x73, 0x76, false),
-    (0x85, 0x7E, false), (0x87, 0x73, false), (0x88, 0x70, false), (0x89, 0x7D, false),
-    (0x8A, 0x79, false), (0x8B, 0x7B, false), (0x90, 0x72, false), (0x91, 0x71, false),
-    (0xE0, 0x1D, false), (0xE1, 0x2A, false), (0xE2, 0x38, false), (0xE3, 0x5B, true),
-    (0xE4, 0x1D, true), (0xE5, 0x36, false), (0xE6, 0x38, true), (0xE7, 0x5C, true),
+    (0x04, 0x1E, false),
+    (0x05, 0x30, false),
+    (0x06, 0x2E, false),
+    (0x07, 0x20, false),
+    (0x08, 0x12, false),
+    (0x09, 0x21, false),
+    (0x0A, 0x22, false),
+    (0x0B, 0x23, false),
+    (0x0C, 0x17, false),
+    (0x0D, 0x24, false),
+    (0x0E, 0x25, false),
+    (0x0F, 0x26, false),
+    (0x10, 0x32, false),
+    (0x11, 0x31, false),
+    (0x12, 0x18, false),
+    (0x13, 0x19, false),
+    (0x14, 0x10, false),
+    (0x15, 0x13, false),
+    (0x16, 0x1F, false),
+    (0x17, 0x14, false),
+    (0x18, 0x16, false),
+    (0x19, 0x2F, false),
+    (0x1A, 0x11, false),
+    (0x1B, 0x2D, false),
+    (0x1C, 0x15, false),
+    (0x1D, 0x2C, false),
+    (0x1E, 0x02, false),
+    (0x1F, 0x03, false),
+    (0x20, 0x04, false),
+    (0x21, 0x05, false),
+    (0x22, 0x06, false),
+    (0x23, 0x07, false),
+    (0x24, 0x08, false),
+    (0x25, 0x09, false),
+    (0x26, 0x0A, false),
+    (0x27, 0x0B, false),
+    (0x28, 0x1C, false),
+    (0x29, 0x01, false),
+    (0x2A, 0x0E, false),
+    (0x2B, 0x0F, false),
+    (0x2C, 0x39, false),
+    (0x2D, 0x0C, false),
+    (0x2E, 0x0D, false),
+    (0x2F, 0x1A, false),
+    (0x30, 0x1B, false),
+    (0x31, 0x2B, false),
+    (0x33, 0x27, false),
+    (0x34, 0x28, false),
+    (0x35, 0x29, false),
+    (0x36, 0x33, false),
+    (0x37, 0x34, false),
+    (0x38, 0x35, false),
+    (0x39, 0x3A, false),
+    (0x3A, 0x3B, false),
+    (0x3B, 0x3C, false),
+    (0x3C, 0x3D, false),
+    (0x3D, 0x3E, false),
+    (0x3E, 0x3F, false),
+    (0x3F, 0x40, false),
+    (0x40, 0x41, false),
+    (0x41, 0x42, false),
+    (0x42, 0x43, false),
+    (0x43, 0x44, false),
+    (0x44, 0x57, false),
+    (0x45, 0x58, false),
+    (0x46, 0x37, true),
+    (0x47, 0x46, false),
+    (0x49, 0x52, true),
+    (0x4A, 0x47, true),
+    (0x4B, 0x49, true),
+    (0x4C, 0x53, true),
+    (0x4D, 0x4F, true),
+    (0x4E, 0x51, true),
+    (0x4F, 0x4D, true),
+    (0x50, 0x4B, true),
+    (0x51, 0x50, true),
+    (0x52, 0x48, true),
+    (0x54, 0x35, true),
+    (0x55, 0x37, false),
+    (0x56, 0x4A, false),
+    (0x57, 0x4E, false),
+    (0x58, 0x1C, true),
+    (0x59, 0x4F, false),
+    (0x5A, 0x50, false),
+    (0x5B, 0x51, false),
+    (0x5C, 0x4B, false),
+    (0x5D, 0x4C, false),
+    (0x5E, 0x4D, false),
+    (0x5F, 0x47, false),
+    (0x60, 0x48, false),
+    (0x61, 0x49, false),
+    (0x62, 0x52, false),
+    (0x63, 0x53, false),
+    (0x64, 0x56, false),
+    (0x65, 0x5D, true),
+    (0x67, 0x59, false),
+    (0x68, 0x64, false),
+    (0x69, 0x65, false),
+    (0x6A, 0x66, false),
+    (0x6B, 0x67, false),
+    (0x6C, 0x68, false),
+    (0x6D, 0x69, false),
+    (0x6E, 0x6A, false),
+    (0x6F, 0x6B, false),
+    (0x70, 0x6C, false),
+    (0x71, 0x6D, false),
+    (0x72, 0x6E, false),
+    (0x73, 0x76, false),
+    (0x85, 0x7E, false),
+    (0x87, 0x73, false),
+    (0x88, 0x70, false),
+    (0x89, 0x7D, false),
+    (0x8A, 0x79, false),
+    (0x8B, 0x7B, false),
+    (0x90, 0x72, false),
+    (0x91, 0x71, false),
+    (0xE0, 0x1D, false),
+    (0xE1, 0x2A, false),
+    (0xE2, 0x38, false),
+    (0xE3, 0x5B, true),
+    (0xE4, 0x1D, true),
+    (0xE5, 0x36, false),
+    (0xE6, 0x38, true),
+    (0xE7, 0x5C, true),
 ];
 
 /// Keys that are injected and recognised by virtual-key code on Windows.
@@ -293,11 +492,18 @@ pub fn to_win(key: Key) -> Option<WinKey> {
     if key.page() != PAGE_KEYBOARD {
         return None;
     }
-    let u = if key.usage() == 0x32 { 0x31 } else { key.usage() };
+    let u = if key.usage() == 0x32 {
+        0x31
+    } else {
+        key.usage()
+    };
     WIN_TABLE
         .iter()
         .find(|(h, _, _)| *h == u)
-        .map(|(_, code, extended)| WinKey::Scan { code: *code, extended: *extended })
+        .map(|(_, code, extended)| WinKey::Scan {
+            code: *code,
+            extended: *extended,
+        })
 }
 
 /// Translate a Windows low-level keyboard event. `vk` resolves keys whose
@@ -318,40 +524,85 @@ pub fn from_win(scan: u16, extended: bool, vk: u16) -> Option<Key> {
 
 fn named_keys() -> Vec<(&'static str, Key)> {
     let mut v: Vec<(&'static str, Key)> = vec![
-        ("Enter", Key::kb(0x28)), ("Escape", Key::kb(0x29)), ("Backspace", Key::kb(0x2A)),
-        ("Tab", Key::kb(0x2B)), ("Space", Key::kb(0x2C)), ("Minus", Key::kb(0x2D)),
-        ("Equal", Key::kb(0x2E)), ("LeftBracket", Key::kb(0x2F)), ("RightBracket", Key::kb(0x30)),
-        ("Backslash", Key::kb(0x31)), ("Semicolon", Key::kb(0x33)), ("Quote", Key::kb(0x34)),
-        ("Grave", Key::kb(0x35)), ("Comma", Key::kb(0x36)), ("Period", Key::kb(0x37)),
-        ("Slash", Key::kb(0x38)), ("CapsLock", Key::kb(0x39)), ("PrintScreen", Key::kb(0x46)),
-        ("ScrollLock", Key::kb(0x47)), ("Pause", Key::kb(0x48)), ("Insert", Key::kb(0x49)),
-        ("Home", Key::kb(0x4A)), ("PageUp", Key::kb(0x4B)), ("Delete", Key::kb(0x4C)),
-        ("End", Key::kb(0x4D)), ("PageDown", Key::kb(0x4E)), ("Right", Key::kb(0x4F)),
-        ("Left", Key::kb(0x50)), ("Down", Key::kb(0x51)), ("Up", Key::kb(0x52)),
+        ("Enter", Key::kb(0x28)),
+        ("Escape", Key::kb(0x29)),
+        ("Backspace", Key::kb(0x2A)),
+        ("Tab", Key::kb(0x2B)),
+        ("Space", Key::kb(0x2C)),
+        ("Minus", Key::kb(0x2D)),
+        ("Equal", Key::kb(0x2E)),
+        ("LeftBracket", Key::kb(0x2F)),
+        ("RightBracket", Key::kb(0x30)),
+        ("Backslash", Key::kb(0x31)),
+        ("Semicolon", Key::kb(0x33)),
+        ("Quote", Key::kb(0x34)),
+        ("Grave", Key::kb(0x35)),
+        ("Comma", Key::kb(0x36)),
+        ("Period", Key::kb(0x37)),
+        ("Slash", Key::kb(0x38)),
+        ("CapsLock", Key::kb(0x39)),
+        ("PrintScreen", Key::kb(0x46)),
+        ("ScrollLock", Key::kb(0x47)),
+        ("Pause", Key::kb(0x48)),
+        ("Insert", Key::kb(0x49)),
+        ("Home", Key::kb(0x4A)),
+        ("PageUp", Key::kb(0x4B)),
+        ("Delete", Key::kb(0x4C)),
+        ("End", Key::kb(0x4D)),
+        ("PageDown", Key::kb(0x4E)),
+        ("Right", Key::kb(0x4F)),
+        ("Left", Key::kb(0x50)),
+        ("Down", Key::kb(0x51)),
+        ("Up", Key::kb(0x52)),
         ("Section", Key::kb(0x64)),
     ];
-    const LETTERS: [&str; 26] = ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"];
+    const LETTERS: [&str; 26] = [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z",
+    ];
     for (i, n) in LETTERS.iter().enumerate() {
         v.push((n, Key::kb(0x04 + i as u16)));
     }
-    const DIGITS: [&str; 10] = ["1","2","3","4","5","6","7","8","9","0"];
+    const DIGITS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
     for (i, n) in DIGITS.iter().enumerate() {
         v.push((n, Key::kb(0x1E + i as u16)));
     }
-    const FKEYS: [&str; 24] = ["F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","F13","F14","F15","F16","F17","F18","F19","F20","F21","F22","F23","F24"];
+    const FKEYS: [&str; 24] = [
+        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14",
+        "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
+    ];
     for (i, n) in FKEYS.iter().enumerate() {
-        let u = if i < 12 { 0x3A + i as u16 } else { 0x68 + (i as u16 - 12) };
+        let u = if i < 12 {
+            0x3A + i as u16
+        } else {
+            0x68 + (i as u16 - 12)
+        };
         v.push((n, Key::kb(u)));
     }
     v
 }
 
 const KEY_ALIASES: &[(&str, &str)] = &[
-    ("return", "Enter"), ("esc", "Escape"), ("del", "Delete"), ("pgup", "PageUp"),
-    ("pgdn", "PageDown"), ("arrowleft", "Left"), ("arrowright", "Right"), ("arrowup", "Up"),
-    ("arrowdown", "Down"), ("-", "Minus"), ("=", "Equal"), ("[", "LeftBracket"), ("]", "RightBracket"),
-    ("\\", "Backslash"), (";", "Semicolon"), ("'", "Quote"), ("`", "Grave"), (",", "Comma"),
-    (".", "Period"), ("/", "Slash"),
+    ("return", "Enter"),
+    ("esc", "Escape"),
+    ("del", "Delete"),
+    ("pgup", "PageUp"),
+    ("pgdn", "PageDown"),
+    ("arrowleft", "Left"),
+    ("arrowright", "Right"),
+    ("arrowup", "Up"),
+    ("arrowdown", "Down"),
+    ("-", "Minus"),
+    ("=", "Equal"),
+    ("[", "LeftBracket"),
+    ("]", "RightBracket"),
+    ("\\", "Backslash"),
+    (";", "Semicolon"),
+    ("'", "Quote"),
+    ("`", "Grave"),
+    (",", "Comma"),
+    (".", "Period"),
+    ("/", "Slash"),
 ];
 
 pub fn key_name(key: Key) -> String {
@@ -364,11 +615,18 @@ pub fn key_name(key: Key) -> String {
 
 pub fn key_from_name(name: &str) -> Option<Key> {
     let lower = name.trim().to_ascii_lowercase();
-    let canonical = KEY_ALIASES.iter().find(|(a, _)| *a == lower).map(|(_, c)| c.to_ascii_lowercase()).unwrap_or(lower);
+    let canonical = KEY_ALIASES
+        .iter()
+        .find(|(a, _)| *a == lower)
+        .map(|(_, c)| c.to_ascii_lowercase())
+        .unwrap_or(lower);
     if let Some(hex) = canonical.strip_prefix("0x") {
         return u32::from_str_radix(hex, 16).ok().map(Key);
     }
-    named_keys().into_iter().find(|(n, _)| n.to_ascii_lowercase() == canonical).map(|(_, k2)| k2)
+    named_keys()
+        .into_iter()
+        .find(|(n, _)| n.to_ascii_lowercase() == canonical)
+        .map(|(_, k2)| k2)
 }
 
 // ---------------------------------------------------------------------------
@@ -394,7 +652,11 @@ pub enum HotkeyError {
 impl FromStr for Hotkey {
     type Err = HotkeyError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parts: Vec<&str> = s.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+        let parts: Vec<&str> = s
+            .split('+')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
         if parts.is_empty() {
             return Err(HotkeyError::Empty);
         }
@@ -410,7 +672,10 @@ impl FromStr for Hotkey {
                     if key.is_some() {
                         return Err(HotkeyError::NoKey);
                     }
-                    key = Some(key_from_name(other).ok_or_else(|| HotkeyError::UnknownKey(other.to_string()))?);
+                    key = Some(
+                        key_from_name(other)
+                            .ok_or_else(|| HotkeyError::UnknownKey(other.to_string()))?,
+                    );
                 }
             }
         }
@@ -469,7 +734,10 @@ pub struct KeyRemap {
 
 impl KeyRemap {
     pub fn swap_super_ctrl() -> Self {
-        KeyRemap { preset: RemapPreset::SwapSuperCtrl, custom: vec![] }
+        KeyRemap {
+            preset: RemapPreset::SwapSuperCtrl,
+            custom: vec![],
+        }
     }
 
     pub fn apply(&self, key: Key) -> Key {
@@ -482,7 +750,12 @@ impl KeyRemap {
                 k::RCTRL => k::RGUI,
                 other => other,
             },
-            RemapPreset::Custom => self.custom.iter().find(|(f, _)| *f == key).map(|(_, t)| *t).unwrap_or(key),
+            RemapPreset::Custom => self
+                .custom
+                .iter()
+                .find(|(f, _)| *f == key)
+                .map(|(_, t)| *t)
+                .unwrap_or(key),
         }
     }
 }
@@ -505,7 +778,13 @@ mod tests {
     fn win_roundtrip() {
         for (usage, code, ext) in WIN_TABLE {
             let key = Key::kb(*usage);
-            assert_eq!(to_win(key), Some(WinKey::Scan { code: *code, extended: *ext }));
+            assert_eq!(
+                to_win(key),
+                Some(WinKey::Scan {
+                    code: *code,
+                    extended: *ext
+                })
+            );
             // Numpad and nav keys share scan codes, distinguished by `extended`.
             assert_eq!(from_win(*code, *ext, 0), Some(key), "usage {usage:#x}");
         }
@@ -517,10 +796,22 @@ mod tests {
     fn mac_to_win_letters() {
         // 'A' on mac (0x00) is scan 0x1E on Windows.
         let k2 = from_mac(0x00).unwrap();
-        assert_eq!(to_win(k2), Some(WinKey::Scan { code: 0x1E, extended: false }));
+        assert_eq!(
+            to_win(k2),
+            Some(WinKey::Scan {
+                code: 0x1E,
+                extended: false
+            })
+        );
         // Left arrow
         let k2 = from_mac(0x7B).unwrap();
-        assert_eq!(to_win(k2), Some(WinKey::Scan { code: 0x4B, extended: true }));
+        assert_eq!(
+            to_win(k2),
+            Some(WinKey::Scan {
+                code: 0x4B,
+                extended: true
+            })
+        );
     }
 
     #[test]
@@ -542,7 +833,10 @@ mod tests {
         assert_eq!(h.to_string(), "Ctrl+Alt+Super+Right");
         let h2: Hotkey = h.to_string().parse().unwrap();
         assert_eq!(h, h2);
-        assert_eq!("ctrl+shift+f5".parse::<Hotkey>().unwrap().key, Key::kb(0x3E));
+        assert_eq!(
+            "ctrl+shift+f5".parse::<Hotkey>().unwrap().key,
+            Key::kb(0x3E)
+        );
         assert!("Ctrl+Alt".parse::<Hotkey>().is_err());
         assert!("Ctrl+Nope".parse::<Hotkey>().is_err());
         assert_eq!("Super+F13".parse::<Hotkey>().unwrap().key, Key::kb(0x68));
@@ -554,7 +848,10 @@ mod tests {
         assert_eq!(r.apply(k::LGUI), k::LCTRL);
         assert_eq!(r.apply(k::LCTRL), k::LGUI);
         assert_eq!(r.apply(k::A), k::A);
-        let c = KeyRemap { preset: RemapPreset::Custom, custom: vec![(k::CAPS_LOCK, k::ESCAPE)] };
+        let c = KeyRemap {
+            preset: RemapPreset::Custom,
+            custom: vec![(k::CAPS_LOCK, k::ESCAPE)],
+        };
         assert_eq!(c.apply(k::CAPS_LOCK), k::ESCAPE);
     }
 }

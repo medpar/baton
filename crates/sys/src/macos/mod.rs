@@ -56,7 +56,11 @@ pub fn displays() -> Vec<Display> {
                     scale,
                     primary: id == main,
                     builtin,
-                    name: if builtin { "Built-in Display".into() } else { format!("Display {id}") },
+                    name: if builtin {
+                        "Built-in Display".into()
+                    } else {
+                        format!("Display {id}")
+                    },
                 }
             })
             .collect()
@@ -141,7 +145,12 @@ fn av_services() -> Vec<AvService> {
     // SAFETY: standard IOKit iteration; every object is released.
     unsafe {
         let mut iter = 0u32;
-        if IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(c"DCPAVServiceProxy".as_ptr()), &mut iter) != 0 {
+        if IOServiceGetMatchingServices(
+            kIOMainPortDefault,
+            IOServiceMatching(c"DCPAVServiceProxy".as_ptr()),
+            &mut iter,
+        ) != 0
+        {
             return out;
         }
         let loc_key = cfstr("Location");
@@ -151,18 +160,26 @@ fn av_services() -> Vec<AvService> {
             if s == 0 {
                 break;
             }
-            let loc = IORegistryEntryCreateCFProperty(s, loc_key.as_concrete_TypeRef(), kCFAllocatorDefault, 0);
+            let loc = IORegistryEntryCreateCFProperty(
+                s,
+                loc_key.as_concrete_TypeRef(),
+                kCFAllocatorDefault,
+                0,
+            );
             let external = if loc.is_null() {
                 false
             } else {
                 let v = CFType::wrap_under_create_rule(loc);
-                v.downcast::<CFString>().map(|s| s.to_string() == "External").unwrap_or(false)
+                v.downcast::<CFString>()
+                    .map(|s| s.to_string() == "External")
+                    .unwrap_or(false)
             };
             if external {
                 let av = IOAVServiceCreateWithService(kCFAllocatorDefault, s);
                 if !av.is_null() {
                     idx += 1;
-                    let name = display_name_for(s).unwrap_or_else(|| format!("External Display {idx}"));
+                    let name =
+                        display_name_for(s).unwrap_or_else(|| format!("External Display {idx}"));
                     out.push(AvService { name, service: av });
                 }
             }
@@ -178,10 +195,15 @@ static DDC_LOCK: Mutex<()> = Mutex::new(());
 fn select(services: Vec<AvService>, monitor: Option<&str>) -> Result<AvService, SysError> {
     let mut services = services;
     if services.is_empty() {
-        return Err(SysError::NotFound("no external display that supports DDC/CI".into()));
+        return Err(SysError::NotFound(
+            "no external display that supports DDC/CI".into(),
+        ));
     }
     if let Some(name) = monitor {
-        if let Some(i) = services.iter().position(|s| s.name.eq_ignore_ascii_case(name)) {
+        if let Some(i) = services
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name))
+        {
             return Ok(services.swap_remove(i));
         }
     }
@@ -193,10 +215,22 @@ fn ddc_read(av: &AvService, vcp: u8) -> Result<(u16, u16), SysError> {
     for _ in 0..4 {
         // SAFETY: buffers sized as passed.
         let (w, r, reply) = unsafe {
-            let w = IOAVServiceWriteI2C(av.service, ddc::DDC_ADDR as u32, ddc::DDC_SUBADDR as u32, pkt.as_mut_ptr().cast::<c_void>(), pkt.len() as u32);
+            let w = IOAVServiceWriteI2C(
+                av.service,
+                ddc::DDC_ADDR as u32,
+                ddc::DDC_SUBADDR as u32,
+                pkt.as_mut_ptr().cast::<c_void>(),
+                pkt.len() as u32,
+            );
             std::thread::sleep(Duration::from_millis(45));
             let mut reply = [0u8; 12];
-            let r = IOAVServiceReadI2C(av.service, ddc::DDC_ADDR as u32, ddc::DDC_SUBADDR as u32, reply.as_mut_ptr().cast::<c_void>(), reply.len() as u32);
+            let r = IOAVServiceReadI2C(
+                av.service,
+                ddc::DDC_ADDR as u32,
+                ddc::DDC_SUBADDR as u32,
+                reply.as_mut_ptr().cast::<c_void>(),
+                reply.len() as u32,
+            );
             (w, r, reply)
         };
         if w == 0 && r == 0 {
@@ -206,7 +240,9 @@ fn ddc_read(av: &AvService, vcp: u8) -> Result<(u16, u16), SysError> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    Err(SysError::Io("the monitor did not answer the DDC/CI request".into()))
+    Err(SysError::Io(
+        "the monitor did not answer the DDC/CI request".into(),
+    ))
 }
 
 pub fn ddc_monitors() -> Vec<MonitorInfo> {
@@ -214,8 +250,13 @@ pub fn ddc_monitors() -> Vec<MonitorInfo> {
     av_services()
         .into_iter()
         .map(|s| {
-            let input = ddc_read(&s, ddc::VCP_INPUT_SOURCE).ok().map(|(cur, _)| ddc::normalize_input(cur));
-            MonitorInfo { name: s.name.clone(), input }
+            let input = ddc_read(&s, ddc::VCP_INPUT_SOURCE)
+                .ok()
+                .map(|(cur, _)| ddc::normalize_input(cur));
+            MonitorInfo {
+                name: s.name.clone(),
+                input,
+            }
         })
         .collect()
 }
@@ -234,12 +275,22 @@ pub fn ddc_set_input(monitor: Option<&str>, input: u16) -> Result<(), SysError> 
     for _ in 0..2 {
         // SAFETY: buffer sized as passed.
         let w = unsafe {
-            IOAVServiceWriteI2C(av.service, ddc::DDC_ADDR as u32, ddc::DDC_SUBADDR as u32, pkt.as_mut_ptr().cast::<c_void>(), pkt.len() as u32)
+            IOAVServiceWriteI2C(
+                av.service,
+                ddc::DDC_ADDR as u32,
+                ddc::DDC_SUBADDR as u32,
+                pkt.as_mut_ptr().cast::<c_void>(),
+                pkt.len() as u32,
+            )
         };
         ok |= w == 0;
         std::thread::sleep(Duration::from_millis(25));
     }
-    if ok { Ok(()) } else { Err(SysError::Io("DDC/CI write failed".into())) }
+    if ok {
+        Ok(())
+    } else {
+        Err(SysError::Io("DDC/CI write failed".into()))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +314,10 @@ pub fn request_permissions() {
     unsafe {
         if !AXIsProcessTrusted() {
             let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
-            let opts = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::true_value().as_CFType())]);
+            let opts = CFDictionary::from_CFType_pairs(&[(
+                key.as_CFType(),
+                CFBoolean::true_value().as_CFType(),
+            )]);
             AXIsProcessTrustedWithOptions(opts.as_concrete_TypeRef() as CFDictionaryRef);
         }
         if !CGPreflightListenEventAccess() {
@@ -302,7 +356,13 @@ pub fn set_keep_awake(on: bool) {
                 let mut id = 0u32;
                 let t = cfstr("PreventUserIdleSystemSleep");
                 let n = cfstr("Baton: another computer is in use");
-                if IOPMAssertionCreateWithName(t.as_concrete_TypeRef(), 255, n.as_concrete_TypeRef(), &mut id) == 0 {
+                if IOPMAssertionCreateWithName(
+                    t.as_concrete_TypeRef(),
+                    255,
+                    n.as_concrete_TypeRef(),
+                    &mut id,
+                ) == 0
+                {
                     *g = Some(id);
                 }
             }

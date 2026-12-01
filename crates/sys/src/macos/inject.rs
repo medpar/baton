@@ -100,7 +100,9 @@ impl Injector {
             self.media_key(key, down);
             return;
         }
-        let Some(code) = keys::to_mac(key) else { return };
+        let Some(code) = keys::to_mac(key) else {
+            return;
+        };
         self.held.update(key, down);
         if down {
             self.keys_down.insert(key);
@@ -126,7 +128,9 @@ impl Injector {
     }
 
     fn media_key(&mut self, key: Key, down: bool) {
-        let Some(code) = keys::to_mac_media(key) else { return };
+        let Some(code) = keys::to_mac_media(key) else {
+            return;
+        };
         let data1: isize = ((code as isize) << 16) | (if down { 0x0A00 } else { 0x0B00 });
         let flags: usize = if down { 0x0A00 } else { 0x0B00 };
         objc2::rc::autoreleasepool(|_| {
@@ -171,7 +175,15 @@ impl Injector {
         };
         // SAFETY: event created from our source and posted by `post`.
         unsafe {
-            let e = CGEventCreateMouseEvent(self.src, etype, CGPoint { x: target.x, y: target.y }, button);
+            let e = CGEventCreateMouseEvent(
+                self.src,
+                etype,
+                CGPoint {
+                    x: target.x,
+                    y: target.y,
+                },
+                button,
+            );
             if e.is_null() {
                 return;
             }
@@ -189,7 +201,10 @@ impl Injector {
             let now = Instant::now();
             self.click_count = match self.last_click {
                 Some((t, p, b, n))
-                    if b == button && now.duration_since(t) < DOUBLE_CLICK && (p.x - pos.x).abs() < 5.0 && (p.y - pos.y).abs() < 5.0 =>
+                    if b == button
+                        && now.duration_since(t) < DOUBLE_CLICK
+                        && (p.x - pos.x).abs() < 5.0
+                        && (p.y - pos.y).abs() < 5.0 =>
                 {
                     n + 1
                 }
@@ -210,7 +225,12 @@ impl Injector {
         };
         // SAFETY: event created from our source and posted by `post`.
         unsafe {
-            let e = CGEventCreateMouseEvent(self.src, etype, CGPoint { x: pos.x, y: pos.y }, button as u32);
+            let e = CGEventCreateMouseEvent(
+                self.src,
+                etype,
+                CGPoint { x: pos.x, y: pos.y },
+                button as u32,
+            );
             if e.is_null() {
                 return;
             }
@@ -236,7 +256,14 @@ impl Injector {
         self.wheel_acc.1 -= ly;
         // SAFETY: event created from our source and posted by `post`.
         unsafe {
-            let e = CGEventCreateScrollWheelEvent2(self.src, kCGScrollEventUnitLine, 2, ly as i32, lx as i32, 0);
+            let e = CGEventCreateScrollWheelEvent2(
+                self.src,
+                kCGScrollEventUnitLine,
+                2,
+                ly as i32,
+                lx as i32,
+                0,
+            );
             if e.is_null() {
                 return;
             }

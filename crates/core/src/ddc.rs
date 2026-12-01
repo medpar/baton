@@ -32,7 +32,11 @@ pub fn encode_set_vcp(vcp: u8, value: u16) -> [u8; 6] {
 /// Parse a "Get VCP Feature Reply" read back from the monitor. Accepts the
 /// reply with or without the leading source address byte (0x6E).
 pub fn decode_get_vcp_reply(vcp: u8, buf: &[u8]) -> Option<(u16, u16)> {
-    let b = if buf.first() == Some(&0x6E) { &buf[1..] } else { buf };
+    let b = if buf.first() == Some(&0x6E) {
+        &buf[1..]
+    } else {
+        buf
+    };
     // [0x88, 0x02, result, vcp, type, max_hi, max_lo, cur_hi, cur_lo, chk]
     if b.len() < 9 || b[1] != 0x02 || b[2] != 0x00 || b[3] != vcp {
         return None;
@@ -93,7 +97,10 @@ mod tests {
     #[test]
     fn get_packet_matches_known_bytes() {
         // Checksum verified against a Dell U2422H.
-        assert_eq!(encode_get_vcp(0x60), [0x82, 0x01, 0x60, 0x6E ^ 0x51 ^ 0x82 ^ 0x01 ^ 0x60]);
+        assert_eq!(
+            encode_get_vcp(0x60),
+            [0x82, 0x01, 0x60, 0x6E ^ 0x51 ^ 0x82 ^ 0x01 ^ 0x60]
+        );
     }
 
     #[test]
@@ -106,7 +113,9 @@ mod tests {
     #[test]
     fn decode_dell_reply() {
         // Captured from a Dell U2422H on HDMI.
-        let raw = [0x6e, 0x88, 0x02, 0x00, 0x60, 0x00, 0x12, 0x12, 0x11, 0x11, 0xd4, 0x6e];
+        let raw = [
+            0x6e, 0x88, 0x02, 0x00, 0x60, 0x00, 0x12, 0x12, 0x11, 0x11, 0xd4, 0x6e,
+        ];
         let (cur, max) = decode_get_vcp_reply(0x60, &raw).unwrap();
         assert_eq!(cur, 0x1111);
         assert_eq!(max, 0x1212);

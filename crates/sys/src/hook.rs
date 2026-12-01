@@ -33,7 +33,7 @@ pub enum HookEvent {
 pub type EventTx = tokio::sync::mpsc::UnboundedSender<HookEvent>;
 
 /// Settings the engine publishes to the hook thread.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HookConfig {
     pub layout: Layout,
     /// Sides with a computer next to them.
@@ -84,7 +84,10 @@ impl HookShared {
     }
 
     pub fn forwarding(&self) -> (bool, bool) {
-        (self.forward_keyboard.load(Ordering::Acquire), self.forward_mouse.load(Ordering::Acquire))
+        (
+            self.forward_keyboard.load(Ordering::Acquire),
+            self.forward_mouse.load(Ordering::Acquire),
+        )
     }
 
     pub fn set_edges_enabled(&self, on: bool) {
@@ -162,7 +165,12 @@ impl HookCore {
             self.detector = if cfg.armed.is_empty() || cfg.layout.is_empty() {
                 None
             } else {
-                Some(EdgeDetector::new(&cfg.layout, &cfg.armed, cfg.params, cfg.require_modifier.is_some()))
+                Some(EdgeDetector::new(
+                    &cfg.layout,
+                    &cfg.armed,
+                    cfg.params,
+                    cfg.require_modifier.is_some(),
+                ))
             };
         }
         let d = self.shared.disarm.load(Ordering::Acquire);
@@ -196,7 +204,12 @@ impl HookCore {
                 return true; // auto-repeat of a shortcut key
             }
             if !key.is_modifier() && !repeat {
-                if let Some(h) = self.hotkeys.iter().find(|h| h.key == key && h.mods == before).copied() {
+                if let Some(h) = self
+                    .hotkeys
+                    .iter()
+                    .find(|h| h.key == key && h.mods == before)
+                    .copied()
+                {
                     self.hotkey_down.insert(key);
                     self.send(HookEvent::Hotkey(h));
                     return true;
@@ -241,7 +254,10 @@ impl HookCore {
             self.shared.note_local_input();
             if self.shared.forward_mouse.load(Ordering::Acquire) {
                 if delta.0 != 0.0 || delta.1 != 0.0 {
-                    self.send(HookEvent::Input(Input::Move { dx: delta.0 as f32, dy: delta.1 as f32 }));
+                    self.send(HookEvent::Input(Input::Move {
+                        dx: delta.0 as f32,
+                        dy: delta.1 as f32,
+                    }));
                 }
                 return true;
             }
@@ -253,7 +269,13 @@ impl HookCore {
             };
             let buttons_down = self.buttons != 0;
             if let Some(det) = &mut self.detector {
-                let sample = EdgeSample { pos, delta: Some(delta), t_ms: now, buttons_down, modifier_held: held };
+                let sample = EdgeSample {
+                    pos,
+                    delta: Some(delta),
+                    t_ms: now,
+                    buttons_down,
+                    modifier_held: held,
+                };
                 if let Some(c) = det.feed(sample) {
                     self.send(HookEvent::Edge(c));
                 }
@@ -290,7 +312,10 @@ impl HookCore {
             }
             if self.buttons_remote & bit != 0 || forward {
                 self.buttons_remote &= !bit;
-                self.send(HookEvent::Input(Input::Button { button, down: false }));
+                self.send(HookEvent::Input(Input::Button {
+                    button,
+                    down: false,
+                }));
                 return true;
             }
             false
@@ -304,7 +329,10 @@ impl HookCore {
         }
         self.shared.note_local_input();
         if self.shared.forward_mouse.load(Ordering::Acquire) {
-            self.send(HookEvent::Input(Input::Wheel { dx: dx as f32, dy: dy as f32 }));
+            self.send(HookEvent::Input(Input::Wheel {
+                dx: dx as f32,
+                dy: dy as f32,
+            }));
             return true;
         }
         false
@@ -317,7 +345,11 @@ mod tests {
     use baton_core::geometry::{Display, Rect};
     use baton_core::keys::k;
 
-    fn setup() -> (HookCore, tokio::sync::mpsc::UnboundedReceiver<HookEvent>, Arc<HookShared>) {
+    fn setup() -> (
+        HookCore,
+        tokio::sync::mpsc::UnboundedReceiver<HookEvent>,
+        Arc<HookShared>,
+    ) {
         let shared = HookShared::new();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         (HookCore::new(shared.clone(), tx), rx, shared)
@@ -352,8 +384,14 @@ mod tests {
         assert_eq!(
             ev,
             vec![
-                HookEvent::Input(Input::Key { key: k::A, down: true }),
-                HookEvent::Input(Input::Key { key: k::A, down: false })
+                HookEvent::Input(Input::Key {
+                    key: k::A,
+                    down: true
+                }),
+                HookEvent::Input(Input::Key {
+                    key: k::A,
+                    down: false
+                })
             ]
         );
     }
@@ -373,7 +411,10 @@ mod tests {
     fn hotkeys_are_swallowed_including_repeat_and_release() {
         let (mut core, mut rx, shared) = setup();
         let hk: Hotkey = "Ctrl+Alt+Super+Right".parse().unwrap();
-        shared.set_config(HookConfig { hotkeys: vec![hk], ..Default::default() });
+        shared.set_config(HookConfig {
+            hotkeys: vec![hk],
+            ..Default::default()
+        });
         for m in [k::LCTRL, k::LALT, k::LGUI] {
             assert!(!core.on_key(m, true, false, false));
         }
@@ -402,7 +443,10 @@ mod tests {
         shared.set_config(HookConfig {
             layout,
             armed: vec![Side::Right],
-            params: EdgeParams { cooldown_ms: 0, ..EdgeParams::default() },
+            params: EdgeParams {
+                cooldown_ms: 0,
+                ..EdgeParams::default()
+            },
             require_modifier: Some(Mods::CTRL),
             hotkeys: vec![],
         });
