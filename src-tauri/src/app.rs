@@ -181,7 +181,13 @@ pub fn open_settings(app: &AppHandle, section: Option<&str>) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let hash = section.map(|s| format!("#{s}")).unwrap_or_default();
-    let url = WebviewUrl::App(format!("index.html{hash}").into());
+    // Tell the UI the title bar is transparent (traffic lights over content).
+    let query = if cfg!(target_os = "macos") {
+        "?titlebar=overlay"
+    } else {
+        ""
+    };
+    let url = WebviewUrl::App(format!("index.html{query}{hash}").into());
     let builder = WebviewWindowBuilder::new(app, "settings", url)
         .title("Baton")
         .inner_size(880.0, 620.0)

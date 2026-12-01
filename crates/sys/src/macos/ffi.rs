@@ -236,6 +236,18 @@ unsafe extern "C" {
         options: u32,
     ) -> CFTypeRef;
 
+    pub fn IORegistryEntryGetParentEntry(
+        entry: io_object_t,
+        plane: *const std::ffi::c_char,
+        parent: *mut io_object_t,
+    ) -> IOReturn;
+    pub fn IORegistryEntryGetName(entry: io_object_t, name: *mut std::ffi::c_char) -> IOReturn;
+    pub fn IORegistryEntryGetPath(
+        entry: io_object_t,
+        plane: *const std::ffi::c_char,
+        path: *mut std::ffi::c_char,
+    ) -> IOReturn;
+
     // Private but stable since macOS 11: DDC over Apple-silicon display ports.
     pub fn IOAVServiceCreateWithService(
         allocator: CFAllocatorRef,

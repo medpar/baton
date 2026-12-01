@@ -37,7 +37,7 @@
   let main: HTMLElement | undefined = $state();
 
   onMount(() => {
-    overlay = isTauri && isMac && Math.abs(window.outerHeight - window.innerHeight) < 8;
+    overlay = isTauri && new URLSearchParams(location.search).get("titlebar") === "overlay";
     app.init().then(() => {
       // The app checks on its own schedule too; this keeps the page current.
       if (app.config?.updates.auto_check && !app.update) app.checkUpdate(true);

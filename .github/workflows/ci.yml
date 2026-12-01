@@ -33,3 +33,41 @@ jobs:
       - run: pnpm build
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked
+
+  runtime-windows:
+    # Runs Baton for real on Windows: low-level hooks + raw input + SendInput
+    # (synthetic hotkey, edge push, forwarding), then launches the app and
+    # drives it through the CLI over its named pipe.
+    name: Runtime (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: cargo build -p baton-app -p baton-sys --examples --bins --locked
+      - name: Input hook self-test
+        run: cargo run -p baton-sys --example hook_selftest --locked
+      - name: App smoke test
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath target\debug\baton.exe -PassThru
+          Start-Sleep -Seconds 20
+          target\debug\baton.exe --version
+          target\debug\baton.exe status
+          if ($LASTEXITCODE -ne 0) { throw "baton status failed" }
+          target\debug\baton.exe pause
+          if ($LASTEXITCODE -ne 0) { throw "baton pause failed" }
+          target\debug\baton.exe status
+          target\debug\baton.exe resume
+          target\debug\baton.exe status --json
+          $log = Get-ChildItem "$env:APPDATA\io.github.medpar.baton\logs" -Filter *.log | Select-Object -First 1
+          Get-Content $log.FullName
+          if (-not (Select-String -Path $log.FullName -Pattern "input hook running" -Quiet)) { throw "input hook did not start" }
+          Stop-Process -Id $app.Id -Force
