@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/sys", "crates/net", "crates/engine"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/medpar/baton"
+authors = ["Mario"]
+
+[workspace.dependencies]
+baton-core = { path = "crates/core" }
+baton-sys = { path = "crates/sys" }
+baton-net = { path = "crates/net" }
+baton-engine = { path = "crates/engine" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 1
