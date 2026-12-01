@@ -318,7 +318,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "baton-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "baton-core",
  "baton-engine",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "baton-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "postcard",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "baton-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "baton-core",
  "baton-net",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "baton-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "baton-core",
  "mdns-sd",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "baton-sys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "arc-swap",
