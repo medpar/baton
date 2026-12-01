@@ -653,13 +653,20 @@ impl Engine {
         }
     }
 
+    /// Time since someone last touched this computer's own keyboard/mouse.
     fn input_age_ms(&self) -> u64 {
         let last = self.shared.last_local_input_ms();
-        if last == 0 {
+        let hook = if last == 0 {
             u64::MAX / 2
         } else {
             baton_sys::time::now_ms().saturating_sub(last)
+        };
+        if !self.opts.hardware {
+            return hook;
         }
+        // The OS idle timer works even before the input hook has permission.
+        let os = (platform::idle_seconds() * 1000.0) as u64;
+        hook.min(os)
     }
 
     fn send_status_if_changed(&mut self) {
