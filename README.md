@@ -112,6 +112,8 @@ scripts/release.sh 0.2.0       # bump, tag and push; CI builds and publishes
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`) on every `v*` tag. The updater reads `latest.json` from the latest release; installers and the manifest are signed.
 
+Signing material lives outside the repo in `~/.baton-signing/` (the updater's minisign key and a self-signed code-signing certificate) and in the repository's Actions secrets (`TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`, `APPLE_CERTIFICATE[_PASSWORD]`, `APPLE_SIGNING_IDENTITY`). `scripts/build-mac.sh --install` builds and signs a local copy with the same certificate, so macOS permissions carry over between local and released builds. `cargo run -p baton-sys --example hook_selftest` checks the macOS event tap (hotkeys, edges, forwarding) with synthetic events.
+
 ## License
 
 MIT
