@@ -41,21 +41,18 @@ pub struct Reply {
 }
 
 fn name() -> std::io::Result<Name<'static>> {
-    if GenericNamespaced::is_supported() {
-        let user = std::env::var("USERNAME")
-            .or_else(|_| std::env::var("USER"))
-            .unwrap_or_else(|_| "user".into());
+    // Windows: a per-user named pipe. Unix: a socket inside the user's own
+    // data folder (not /tmp), so other local users cannot reach it.
+    #[cfg(windows)]
+    {
+        let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
         let user: String = user.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         format!("baton-{user}.sock").to_ns_name::<GenericNamespaced>()
-    } else {
-        #[cfg(unix)]
-        {
-            crate::paths::socket_path().to_fs_name::<GenericFilePath>()
-        }
-        #[cfg(not(unix))]
-        {
-            "baton.sock".to_fs_name::<GenericFilePath>()
-        }
+    }
+    #[cfg(unix)]
+    {
+        let _ = std::fs::create_dir_all(crate::paths::data_dir());
+        crate::paths::socket_path().to_fs_name::<GenericFilePath>()
     }
 }
 
