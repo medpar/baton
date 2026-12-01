@@ -9,7 +9,7 @@ Push the pointer past the screen edge, hold <kbd>Ctrl</kbd> and do it, press a s
 
 ---
 
-Baton is a small, native, local-first alternative to Logitech Flow, written in Rust. It runs in the menu bar (macOS) or notification area (Windows), uses ~20 MB of memory, and has no account, no cloud and no telemetry.
+Baton is a small, native, local-first alternative to Logitech Flow, written in Rust. It runs in the menu bar (macOS) or notification area (Windows), idles at ~0.1% CPU and a few tens of MB of memory (the settings window only exists while open), and has no account, no cloud and no telemetry.
 
 ## What happens when you switch
 

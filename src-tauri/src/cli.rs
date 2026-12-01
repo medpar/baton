@@ -16,6 +16,7 @@ USAGE:
     baton take-back                                 Take control back on this computer
     baton status [--json]                           Show which computer is in use
     baton settings [section]                        Open the settings window
+    baton update [--check]                          Install the latest version (or only check)
     baton --version
 ";
 
@@ -102,6 +103,9 @@ pub fn run(args: &[String]) -> Option<i32> {
         "take-back" | "takeback" => Request::Command(Command::TakeBack),
         "status" => Request::Status,
         "settings" | "open" => Request::Open(rest.first().cloned()),
+        "update" => Request::Update {
+            install: !args.iter().any(|a| a == "--check"),
+        },
         "help" | "--help" | "-h" => {
             attach_console();
             print!("{HELP}");

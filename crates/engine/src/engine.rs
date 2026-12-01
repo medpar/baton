@@ -1708,6 +1708,20 @@ impl Engine {
     }
 
     fn on_peer_status(&mut self, pid: &str, st: Status) {
+        // Two computers cannot share a monitor input. An input this computer
+        // only auto-detected (the monitor may have answered for the other
+        // computer) yields to the peer's; Detect or the settings fix it.
+        if self.cfg.monitor.input.is_none()
+            && self.monitor.detected.is_some()
+            && self.monitor.detected == st.monitor_input
+        {
+            tracing::info!(
+                "auto-detected monitor input matches {}'s; discarding it",
+                self.peer_name(pid)
+            );
+            self.monitor.detected = None;
+            self.dirty = true;
+        }
         let managed = self.cfg.mouse.device.clone();
         let channel = st
             .mice
@@ -2195,6 +2209,11 @@ impl Engine {
             if self.opts.hardware {
                 let locked = platform::screen_locked();
                 let secure = !self.is_active() && platform::secure_input_active();
+                if secure && !self.secure_input && self.shared.forwarding().0 {
+                    self.notice(Notice::Error {
+                        message: "Secure Keyboard Entry is on here — keys stay on this Mac".into(),
+                    });
+                }
                 if locked != self.screen_locked || secure != self.secure_input {
                     self.screen_locked = locked;
                     self.secure_input = secure;

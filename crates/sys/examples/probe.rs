@@ -15,12 +15,13 @@ fn main() {
     println!("== Easy-Switch devices ==");
     for d in baton_sys::hid::probe_all() {
         println!(
-            "  {} unit={} channel={}/{} battery={:?}",
+            "  {} unit={} channel={}/{} battery={:?} hosts={:?}",
             d.name,
             d.unit_id,
             d.host.current + 1,
             d.host.host_count,
-            d.battery
+            d.battery,
+            d.hosts
         );
     }
     println!("== Displays ==");

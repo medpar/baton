@@ -180,6 +180,42 @@ impl Hidpp {
         Ok(())
     }
 
+    /// Host names stored for each Easy-Switch channel (HOSTS_INFO 0x1815),
+    /// e.g. the Bluetooth names of the paired computers. `None` for empty
+    /// channels or when the device does not report names.
+    pub fn host_names(&mut self, count: u8) -> Vec<Option<String>> {
+        let mut out = Vec::with_capacity(count as usize);
+        for host in 0..count {
+            let name = (|| {
+                let info = self.call(feature::HOSTS_INFO, 1, &[host]).ok()?;
+                // [host, status, bus, pages, name_len, name_max_len]
+                if info.len() < 5 || info[1] == 0 {
+                    return None;
+                }
+                let len = info[4] as usize;
+                let mut name = Vec::with_capacity(len);
+                while name.len() < len {
+                    let chunk = self
+                        .call(feature::HOSTS_INFO, 3, &[host, name.len() as u8])
+                        .ok()?;
+                    // [host, offset, chars...]
+                    let take = (len - name.len()).min(chunk.len().saturating_sub(2));
+                    if take == 0 {
+                        break;
+                    }
+                    name.extend_from_slice(&chunk[2..2 + take]);
+                }
+                let s = String::from_utf8_lossy(&name)
+                    .trim_matches(char::from(0))
+                    .trim()
+                    .to_string();
+                (!s.is_empty()).then_some(s)
+            })();
+            out.push(name);
+        }
+        out
+    }
+
     pub fn battery(&mut self) -> Option<u8> {
         if let Ok(p) = self.call(feature::UNIFIED_BATTERY, 1, &[]) {
             return hidpp::parse_battery(feature::UNIFIED_BATTERY, &p);
@@ -224,6 +260,8 @@ pub struct LogiDevice {
     pub name: String,
     pub host: HostInfo,
     pub battery: Option<u8>,
+    /// Name of the computer paired on each channel, when known.
+    pub hosts: Vec<Option<String>>,
 }
 
 /// Scan and probe every Easy-Switch capable Logitech device.
@@ -242,12 +280,14 @@ pub fn probe_all() -> Vec<LogiDevice> {
             .unwrap_or_else(|| format!("PID{:04X}", c.product_id));
         let name = dev.name().unwrap_or_else(|| c.product.clone());
         let battery = dev.battery();
+        let hosts = dev.host_names(host.host_count);
         out.push(LogiDevice {
             candidate: c,
             unit_id,
             name,
             host,
             battery,
+            hosts,
         });
     }
     out

@@ -39,6 +39,9 @@ pub fn run() {
     let launched_at_login = std::env::args().any(|a| a == "--autostart");
 
     let app = tauri::Builder::default()
+        // Baton's input hook registers raw mouse input itself (Windows allows
+        // one registration per process); keep the window toolkit out of it.
+        .device_event_filter(tauri::DeviceEventFilter::Never)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             open_settings(app, None)
         }))
