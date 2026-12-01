@@ -1,6 +1,18 @@
 [package]
 name = "baton-engine"
-version = "0.1.0"
-edition = "2024"
+description = "Baton engine: switching state machine, pairing, devices."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
+baton-core.workspace = true
+baton-sys.workspace = true
+baton-net.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+tracing = "0.1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

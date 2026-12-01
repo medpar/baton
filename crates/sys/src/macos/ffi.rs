@@ -1,5 +1,10 @@
 //! Raw declarations for the macOS frameworks Baton uses.
-#![allow(non_upper_case_globals, non_snake_case, non_camel_case_types, dead_code)]
+#![allow(
+    non_upper_case_globals,
+    non_snake_case,
+    non_camel_case_types,
+    dead_code
+)]
 
 use std::ffi::c_void;
 
@@ -45,8 +50,12 @@ pub type CGEventSourceRef = *mut c_void;
 pub type CGEventTapProxy = *mut c_void;
 pub type CGDirectDisplayID = u32;
 pub type CGDisplayModeRef = *mut c_void;
-pub type CGEventTapCallBack =
-    unsafe extern "C" fn(proxy: CGEventTapProxy, etype: u32, event: CGEventRef, user_info: *mut c_void) -> CGEventRef;
+pub type CGEventTapCallBack = unsafe extern "C" fn(
+    proxy: CGEventTapProxy,
+    etype: u32,
+    event: CGEventRef,
+    user_info: *mut c_void,
+) -> CGEventRef;
 
 // Event taps
 pub const kCGHIDEventTap: u32 = 0;
@@ -126,8 +135,17 @@ unsafe extern "C" {
     pub fn CGEventTapIsEnabled(tap: CFMachPortRef) -> bool;
 
     pub fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
-    pub fn CGEventCreateKeyboardEvent(source: CGEventSourceRef, keycode: u16, keydown: bool) -> CGEventRef;
-    pub fn CGEventCreateMouseEvent(source: CGEventSourceRef, mouse_type: u32, pos: CGPoint, button: u32) -> CGEventRef;
+    pub fn CGEventCreateKeyboardEvent(
+        source: CGEventSourceRef,
+        keycode: u16,
+        keydown: bool,
+    ) -> CGEventRef;
+    pub fn CGEventCreateMouseEvent(
+        source: CGEventSourceRef,
+        mouse_type: u32,
+        pos: CGPoint,
+        button: u32,
+    ) -> CGEventRef;
     pub fn CGEventCreateScrollWheelEvent2(
         source: CGEventSourceRef,
         units: u32,
@@ -151,7 +169,11 @@ unsafe extern "C" {
     pub fn CGEventSourceSetLocalEventsSuppressionInterval(source: CGEventSourceRef, seconds: f64);
     pub fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
 
-    pub fn CGGetActiveDisplayList(max: u32, displays: *mut CGDirectDisplayID, count: *mut u32) -> i32;
+    pub fn CGGetActiveDisplayList(
+        max: u32,
+        displays: *mut CGDirectDisplayID,
+        count: *mut u32,
+    ) -> i32;
     pub fn CGMainDisplayID() -> CGDirectDisplayID;
     pub fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
     pub fn CGDisplayIsBuiltin(display: CGDirectDisplayID) -> i32;
@@ -193,7 +215,11 @@ pub const kIORegistryIterateParents: u32 = 2;
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     pub fn IOServiceMatching(name: *const std::ffi::c_char) -> CFDictionaryRef;
-    pub fn IOServiceGetMatchingServices(main_port: u32, matching: CFDictionaryRef, existing: *mut io_iterator_t) -> IOReturn;
+    pub fn IOServiceGetMatchingServices(
+        main_port: u32,
+        matching: CFDictionaryRef,
+        existing: *mut io_iterator_t,
+    ) -> IOReturn;
     pub fn IOIteratorNext(iterator: io_iterator_t) -> io_object_t;
     pub fn IOObjectRelease(object: io_object_t) -> IOReturn;
     pub fn IORegistryEntryCreateCFProperty(
@@ -211,9 +237,24 @@ unsafe extern "C" {
     ) -> CFTypeRef;
 
     // Private but stable since macOS 11: DDC over Apple-silicon display ports.
-    pub fn IOAVServiceCreateWithService(allocator: CFAllocatorRef, service: io_service_t) -> CFTypeRef;
-    pub fn IOAVServiceReadI2C(service: CFTypeRef, chip: u32, offset: u32, buf: *mut c_void, len: u32) -> IOReturn;
-    pub fn IOAVServiceWriteI2C(service: CFTypeRef, chip: u32, addr: u32, buf: *mut c_void, len: u32) -> IOReturn;
+    pub fn IOAVServiceCreateWithService(
+        allocator: CFAllocatorRef,
+        service: io_service_t,
+    ) -> CFTypeRef;
+    pub fn IOAVServiceReadI2C(
+        service: CFTypeRef,
+        chip: u32,
+        offset: u32,
+        buf: *mut c_void,
+        len: u32,
+    ) -> IOReturn;
+    pub fn IOAVServiceWriteI2C(
+        service: CFTypeRef,
+        chip: u32,
+        addr: u32,
+        buf: *mut c_void,
+        len: u32,
+    ) -> IOReturn;
 
     pub fn IOPMAssertionCreateWithName(
         assertion_type: CFStringRef,
@@ -222,7 +263,11 @@ unsafe extern "C" {
         id: *mut u32,
     ) -> IOReturn;
     pub fn IOPMAssertionRelease(id: u32) -> IOReturn;
-    pub fn IOPMAssertionDeclareUserActivity(name: CFStringRef, user_type: u32, id: *mut u32) -> IOReturn;
+    pub fn IOPMAssertionDeclareUserActivity(
+        name: CFStringRef,
+        user_type: u32,
+        id: *mut u32,
+    ) -> IOReturn;
 }
 
 #[link(name = "SystemConfiguration", kind = "framework")]

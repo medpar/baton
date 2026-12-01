@@ -92,6 +92,8 @@ pub struct Status {
     pub monitor_input: Option<u16>,
     pub paused: bool,
     pub screen_locked: bool,
+    /// Milliseconds since the sender last saw physical input.
+    pub input_age_ms: u64,
 }
 
 /// Where the pointer should appear on the computer that becomes active.
@@ -135,32 +137,81 @@ pub enum Control {
         /// The sender will switch the shared monitor.
         monitor: bool,
     },
-    SwitchAccept { id: u64 },
-    SwitchReject { id: u64, reason: String },
+    SwitchAccept {
+        id: u64,
+    },
+    SwitchReject {
+        id: u64,
+        reason: String,
+    },
     /// The receiver saw the mouse arrive.
-    SwitchArrived { id: u64 },
+    SwitchArrived {
+        id: u64,
+    },
     /// Ask the active computer to hand over to `target` (a device id).
-    ActivateRequest { target: String, entry: Entry, reason: SwitchReason },
+    ActivateRequest {
+        target: String,
+        entry: Entry,
+        reason: SwitchReason,
+    },
     /// Ask the receiver to switch the shared monitor to `input` over its DDC link.
-    MonitorSet { input: u16 },
+    MonitorSet {
+        input: u16,
+    },
     /// "You are on my `side`" (None = not placed). The receiver mirrors it.
-    SideSync { side: Option<Side> },
-    Ping { nonce: u64 },
-    Pong { nonce: u64 },
-    PairRequest { device_id: String, name: String, os: Os },
-    PairResponse { accepted: bool },
+    SideSync {
+        side: Option<Side>,
+    },
+    Ping {
+        nonce: u64,
+    },
+    Pong {
+        nonce: u64,
+    },
+    PairRequest {
+        device_id: String,
+        name: String,
+        os: Os,
+    },
+    /// Sent by each side once its user confirmed (or declined) the code.
+    PairResponse {
+        accepted: bool,
+        device_id: String,
+        name: String,
+        os: Os,
+    },
     Bye,
+    /// The sender (the active computer) saw the user working recently. The
+    /// computer forwarding its keyboard keeps itself awake and unlocked.
+    Activity,
+    /// The sender took control back unilaterally (emergency shortcut). If the
+    /// receiver holds the Logitech mouse it should send it to `mouse_channel`.
+    TakeOver {
+        mouse_channel: Option<u8>,
+    },
 }
 
 /// Forwarded input, in the order it happened.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Input {
-    Key { key: Key, down: bool },
+    Key {
+        key: Key,
+        down: bool,
+    },
     /// 0 left, 1 right, 2 middle, 3 back, 4 forward.
-    Button { button: u8, down: bool },
-    Move { dx: f32, dy: f32 },
+    Button {
+        button: u8,
+        down: bool,
+    },
+    Move {
+        dx: f32,
+        dy: f32,
+    },
     /// Wheel movement in 1/120 notch units (Windows `WHEEL_DELTA`).
-    Wheel { dx: f32, dy: f32 },
+    Wheel {
+        dx: f32,
+        dy: f32,
+    },
     /// Release every key and button the sender pressed on the receiver.
     ReleaseAll,
     KeepAlive,
@@ -184,7 +235,11 @@ impl ClipboardItem {
     }
     pub fn digest(&self) -> [u8; 32] {
         let mut h = Sha256::new();
-        for part in [self.text.as_deref().map(str::as_bytes), self.html.as_deref().map(str::as_bytes), self.png.as_deref()] {
+        for part in [
+            self.text.as_deref().map(str::as_bytes),
+            self.html.as_deref().map(str::as_bytes),
+            self.png.as_deref(),
+        ] {
             match part {
                 Some(b) => {
                     h.update((b.len() as u64).to_le_bytes());
@@ -230,7 +285,11 @@ pub fn fingerprint(cert_der: &[u8]) -> String {
 /// Six-digit code both computers show while pairing. Derived from both
 /// certificate fingerprints, so a man in the middle shows different codes.
 pub fn pairing_code(fp_a: &str, fp_b: &str) -> String {
-    let (x, y) = if fp_a <= fp_b { (fp_a, fp_b) } else { (fp_b, fp_a) };
+    let (x, y) = if fp_a <= fp_b {
+        (fp_a, fp_b)
+    } else {
+        (fp_b, fp_a)
+    };
     let mut h = Sha256::new();
     h.update(b"baton-pair-v1");
     h.update(x.as_bytes());
@@ -256,17 +315,50 @@ mod tests {
     #[test]
     fn control_roundtrip() {
         let msgs = vec![
-            Control::Hello(Hello { protocol: 1, device_id: "abc".into(), name: "Mac".into(), os: Os::Macos, app_version: "0.1.0".into() }),
+            Control::Hello(Hello {
+                protocol: 1,
+                device_id: "abc".into(),
+                name: "Mac".into(),
+                os: Os::Macos,
+                app_version: "0.1.0".into(),
+            }),
             Control::Status(Status {
-                displays: vec![Display { id: 2, rect: Rect::new(0.0, 0.0, 1920.0, 1080.0), scale: 1.0, primary: true, builtin: false, name: "DELL".into() }],
+                displays: vec![Display {
+                    id: 2,
+                    rect: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+                    scale: 1.0,
+                    primary: true,
+                    builtin: false,
+                    name: "DELL".into(),
+                }],
                 active: true,
-                mice: vec![MouseInfo { unit_id: "DEAD".into(), name: "MX Anywhere 3".into(), channel: 0, channels: 3, battery: Some(80) }],
+                mice: vec![MouseInfo {
+                    unit_id: "DEAD".into(),
+                    name: "MX Anywhere 3".into(),
+                    channel: 0,
+                    channels: 3,
+                    battery: Some(80),
+                }],
                 monitor_input: Some(0x11),
                 paused: false,
                 screen_locked: false,
+                input_age_ms: 0,
             }),
-            Control::SwitchRequest { id: 7, entry: Entry::Edge { side: Side::Left, t: 0.25 }, reason: SwitchReason::Edge, mouse_moving: true, monitor: true },
-            Control::ActivateRequest { target: "x".into(), entry: Entry::Center, reason: SwitchReason::Shortcut },
+            Control::SwitchRequest {
+                id: 7,
+                entry: Entry::Edge {
+                    side: Side::Left,
+                    t: 0.25,
+                },
+                reason: SwitchReason::Edge,
+                mouse_moving: true,
+                monitor: true,
+            },
+            Control::ActivateRequest {
+                target: "x".into(),
+                entry: Entry::Center,
+                reason: SwitchReason::Shortcut,
+            },
             Control::Bye,
         ];
         for m in msgs {
@@ -278,10 +370,16 @@ mod tests {
 
     #[test]
     fn input_frames_are_small() {
-        let m = Input::Key { key: k::A, down: true };
+        let m = Input::Key {
+            key: k::A,
+            down: true,
+        };
         assert!(encode(&m).len() <= 8);
         let f = frame(&m);
-        assert_eq!(u32::from_le_bytes(f[..4].try_into().unwrap()) as usize, f.len() - 4);
+        assert_eq!(
+            u32::from_le_bytes(f[..4].try_into().unwrap()) as usize,
+            f.len() - 4
+        );
     }
 
     #[test]
@@ -296,8 +394,14 @@ mod tests {
 
     #[test]
     fn clipboard_digest_differs() {
-        let a = ClipboardItem { text: Some("hi".into()), ..Default::default() };
-        let b = ClipboardItem { html: Some("hi".into()), ..Default::default() };
+        let a = ClipboardItem {
+            text: Some("hi".into()),
+            ..Default::default()
+        };
+        let b = ClipboardItem {
+            html: Some("hi".into()),
+            ..Default::default()
+        };
         assert_ne!(a.digest(), b.digest());
         assert_eq!(a.digest(), a.clone().digest());
     }

@@ -61,7 +61,13 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        Self { name: String::new(), launch_at_login: true, show_hud: true, keep_awake: true, paused: false }
+        Self {
+            name: String::new(),
+            launch_at_login: true,
+            show_hud: true,
+            keep_awake: true,
+            paused: false,
+        }
     }
 }
 
@@ -147,7 +153,11 @@ pub struct HotkeyBinding {
 
 impl Default for HotkeyBinding {
     fn default() -> Self {
-        Self { action: HotkeyAction::SwitchNext, shortcut: String::new(), enabled: true }
+        Self {
+            action: HotkeyAction::SwitchNext,
+            shortcut: String::new(),
+            enabled: true,
+        }
     }
 }
 
@@ -162,11 +172,31 @@ impl HotkeyBinding {
 
 pub fn default_hotkeys() -> Vec<HotkeyBinding> {
     vec![
-        HotkeyBinding { action: HotkeyAction::SwitchNext, shortcut: "Ctrl+Alt+Super+Right".into(), enabled: true },
-        HotkeyBinding { action: HotkeyAction::SwitchPrevious, shortcut: "Ctrl+Alt+Super+Left".into(), enabled: true },
-        HotkeyBinding { action: HotkeyAction::MonitorNext, shortcut: "Ctrl+Alt+Super+M".into(), enabled: true },
-        HotkeyBinding { action: HotkeyAction::ToggleLock, shortcut: "Ctrl+Alt+Super+L".into(), enabled: true },
-        HotkeyBinding { action: HotkeyAction::TakeBack, shortcut: "Ctrl+Alt+Super+Escape".into(), enabled: true },
+        HotkeyBinding {
+            action: HotkeyAction::SwitchNext,
+            shortcut: "Ctrl+Alt+Super+Right".into(),
+            enabled: true,
+        },
+        HotkeyBinding {
+            action: HotkeyAction::SwitchPrevious,
+            shortcut: "Ctrl+Alt+Super+Left".into(),
+            enabled: true,
+        },
+        HotkeyBinding {
+            action: HotkeyAction::MonitorNext,
+            shortcut: "Ctrl+Alt+Super+M".into(),
+            enabled: true,
+        },
+        HotkeyBinding {
+            action: HotkeyAction::ToggleLock,
+            shortcut: "Ctrl+Alt+Super+L".into(),
+            enabled: true,
+        },
+        HotkeyBinding {
+            action: HotkeyAction::TakeBack,
+            shortcut: "Ctrl+Alt+Super+Escape".into(),
+            enabled: true,
+        },
     ]
 }
 
@@ -200,6 +230,8 @@ pub struct MouseCfg {
     pub pointer_speed: f64,
     /// Scroll speed multiplier for forwarded wheel events.
     pub scroll_speed: f64,
+    /// Zero-based Easy-Switch channel this computer uses (learned).
+    pub this_channel: Option<u8>,
 }
 
 impl Default for MouseCfg {
@@ -211,6 +243,7 @@ impl Default for MouseCfg {
             follow_manual_switch: true,
             pointer_speed: 1.0,
             scroll_speed: 1.0,
+            this_channel: None,
         }
     }
 }
@@ -255,7 +288,13 @@ pub struct MonitorCfg {
 
 impl Default for MonitorCfg {
     fn default() -> Self {
-        Self { enabled: true, switch_on: MonitorSwitchOn::Always, monitor: None, input: None, delay_ms: 0 }
+        Self {
+            enabled: true,
+            switch_on: MonitorSwitchOn::Always,
+            monitor: None,
+            input: None,
+            delay_ms: 0,
+        }
     }
 }
 
@@ -270,7 +309,11 @@ pub struct ClipboardCfg {
 
 impl Default for ClipboardCfg {
     fn default() -> Self {
-        Self { enabled: true, images: true, max_mb: 16 }
+        Self {
+            enabled: true,
+            images: true,
+            max_mb: 16,
+        }
     }
 }
 
@@ -286,7 +329,11 @@ pub struct NetworkCfg {
 
 impl Default for NetworkCfg {
     fn default() -> Self {
-        Self { port: DEFAULT_PORT, discovery: true, low_latency: true }
+        Self {
+            port: DEFAULT_PORT,
+            discovery: true,
+            low_latency: true,
+        }
     }
 }
 
@@ -299,7 +346,10 @@ pub struct UpdatesCfg {
 
 impl Default for UpdatesCfg {
     fn default() -> Self {
-        Self { auto_check: true, auto_install: true }
+        Self {
+            auto_check: true,
+            auto_install: true,
+        }
     }
 }
 
@@ -375,7 +425,8 @@ impl Config {
         self.clipboard.max_mb = self.clipboard.max_mb.clamp(1, 128);
         self.monitor.delay_ms = self.monitor.delay_ms.min(5000);
         let mut seen = std::collections::HashSet::new();
-        self.peers.retain(|p| !p.id.is_empty() && seen.insert(p.id.clone()));
+        self.peers
+            .retain(|p| !p.id.is_empty() && seen.insert(p.id.clone()));
         // Two peers cannot share a side.
         let mut sides = std::collections::HashSet::new();
         for p in &mut self.peers {
@@ -396,7 +447,9 @@ impl Config {
     }
 
     pub fn peer_on_side(&self, side: Side) -> Option<&PeerCfg> {
-        self.peers.iter().find(|p| p.enabled && p.side == Some(side))
+        self.peers
+            .iter()
+            .find(|p| p.enabled && p.side == Some(side))
     }
 
     /// Place `id` on `side`, moving whoever was there before off it.
@@ -442,9 +495,20 @@ mod tests {
         let mut c = Config::default();
         c.switching.delay_ms = 99_999;
         c.network.port = 80;
-        c.peers.push(PeerCfg { id: "a".into(), side: Some(Side::Right), ..Default::default() });
-        c.peers.push(PeerCfg { id: "a".into(), ..Default::default() });
-        c.peers.push(PeerCfg { id: "b".into(), side: Some(Side::Right), ..Default::default() });
+        c.peers.push(PeerCfg {
+            id: "a".into(),
+            side: Some(Side::Right),
+            ..Default::default()
+        });
+        c.peers.push(PeerCfg {
+            id: "a".into(),
+            ..Default::default()
+        });
+        c.peers.push(PeerCfg {
+            id: "b".into(),
+            side: Some(Side::Right),
+            ..Default::default()
+        });
         c.sanitize();
         assert_eq!(c.switching.delay_ms, 2000);
         assert_eq!(c.network.port, DEFAULT_PORT);
@@ -455,8 +519,15 @@ mod tests {
     #[test]
     fn set_side_moves_previous_occupant() {
         let mut c = Config::default();
-        c.peers.push(PeerCfg { id: "a".into(), side: Some(Side::Right), ..Default::default() });
-        c.peers.push(PeerCfg { id: "b".into(), ..Default::default() });
+        c.peers.push(PeerCfg {
+            id: "a".into(),
+            side: Some(Side::Right),
+            ..Default::default()
+        });
+        c.peers.push(PeerCfg {
+            id: "b".into(),
+            ..Default::default()
+        });
         c.set_peer_side("b", Some(Side::Right));
         assert_eq!(c.peer("a").unwrap().side, None);
         assert_eq!(c.peer_on_side(Side::Right).unwrap().id, "b");

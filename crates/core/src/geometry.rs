@@ -274,7 +274,11 @@ impl Layout {
             a.start
                 .partial_cmp(&b.start)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then(a.fixed.partial_cmp(&b.fixed).unwrap_or(std::cmp::Ordering::Equal))
+                .then(
+                    a.fixed
+                        .partial_cmp(&b.fixed)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
         });
         out
     }
@@ -305,12 +309,21 @@ pub struct EdgeContact {
     pub end_is_corner: bool,
 }
 
-pub(crate) fn contact_on(segs: &[EdgeSegment], side: Side, p: Point, tol: f64) -> Option<EdgeContact> {
+pub(crate) fn contact_on(
+    segs: &[EdgeSegment],
+    side: Side,
+    p: Point,
+    tol: f64,
+) -> Option<EdgeContact> {
     let total: f64 = segs.iter().map(EdgeSegment::len).sum();
     if total <= 0.0 {
         return None;
     }
-    let (perp, along) = if side.is_vertical_edge() { (p.x, p.y) } else { (p.y, p.x) };
+    let (perp, along) = if side.is_vertical_edge() {
+        (p.x, p.y)
+    } else {
+        (p.y, p.x)
+    };
     let mut before = 0.0;
     for s in segs {
         // The cursor's last addressable pixel on right/bottom edges is fixed-1.
@@ -328,15 +341,24 @@ pub(crate) fn contact_on(segs: &[EdgeSegment], side: Side, p: Point, tol: f64) -
             let t = ((before + a) / total).clamp(0.0, 1.0);
             let d_start = a;
             let d_end = s.len() - a;
-            let (dist, at_start) = if d_start <= d_end { (d_start, true) } else { (d_end, false) };
+            let (dist, at_start) = if d_start <= d_end {
+                (d_start, true)
+            } else {
+                (d_end, false)
+            };
             let (disp_s, disp_e) = if side.is_vertical_edge() {
                 (s.display.top(), s.display.bottom())
             } else {
                 (s.display.left(), s.display.right())
             };
             let end_coord = if at_start { s.start } else { s.end };
-            let end_is_corner = (end_coord - disp_s).abs() < ADJACENCY_EPS || (end_coord - disp_e).abs() < ADJACENCY_EPS;
-            return Some(EdgeContact { t, to_segment_end: dist, end_is_corner });
+            let end_is_corner = (end_coord - disp_s).abs() < ADJACENCY_EPS
+                || (end_coord - disp_e).abs() < ADJACENCY_EPS;
+            return Some(EdgeContact {
+                t,
+                to_segment_end: dist,
+                end_is_corner,
+            });
         }
         before += s.len();
     }
@@ -395,7 +417,14 @@ mod tests {
     use super::*;
 
     fn disp(id: u32, x: f64, y: f64, w: f64, h: f64) -> Display {
-        Display { id, rect: Rect::new(x, y, w, h), scale: 1.0, primary: id == 1, builtin: false, name: format!("D{id}") }
+        Display {
+            id,
+            rect: Rect::new(x, y, w, h),
+            scale: 1.0,
+            primary: id == 1,
+            builtin: false,
+            name: format!("D{id}"),
+        }
     }
 
     #[test]
@@ -404,15 +433,26 @@ mod tests {
         let r = l.exposed(Side::Right);
         assert_eq!(r.len(), 1);
         assert_eq!((r[0].start, r[0].end, r[0].fixed), (0.0, 1080.0, 1920.0));
-        let c = l.edge_contact(Side::Right, Point::new(1919.0, 540.0), 1.0).unwrap();
+        let c = l
+            .edge_contact(Side::Right, Point::new(1919.0, 540.0), 1.0)
+            .unwrap();
         assert!((c.t - 0.5).abs() < 1e-9);
-        assert!(l.edge_contact(Side::Right, Point::new(1800.0, 540.0), 1.0).is_none());
-        assert!(l.edge_contact(Side::Left, Point::new(0.0, 0.0), 1.0).is_some());
+        assert!(
+            l.edge_contact(Side::Right, Point::new(1800.0, 540.0), 1.0)
+                .is_none()
+        );
+        assert!(
+            l.edge_contact(Side::Left, Point::new(0.0, 0.0), 1.0)
+                .is_some()
+        );
     }
 
     #[test]
     fn side_by_side_inner_edges_are_covered() {
-        let l = Layout::new(vec![disp(1, 0.0, 0.0, 1920.0, 1080.0), disp(2, 1920.0, 0.0, 1920.0, 1080.0)]);
+        let l = Layout::new(vec![
+            disp(1, 0.0, 0.0, 1920.0, 1080.0),
+            disp(2, 1920.0, 0.0, 1920.0, 1080.0),
+        ]);
         let right = l.exposed(Side::Right);
         assert_eq!(right.len(), 1);
         assert_eq!(right[0].fixed, 3840.0);
@@ -426,11 +466,20 @@ mod tests {
     #[test]
     fn offset_displays_expose_partial_edges() {
         // Second display is lower: the top part of display 1's right edge is exposed.
-        let l = Layout::new(vec![disp(1, 0.0, 0.0, 1920.0, 1080.0), disp(2, 1920.0, 500.0, 1920.0, 1080.0)]);
+        let l = Layout::new(vec![
+            disp(1, 0.0, 0.0, 1920.0, 1080.0),
+            disp(2, 1920.0, 500.0, 1920.0, 1080.0),
+        ]);
         let right = l.exposed(Side::Right);
         assert_eq!(right.len(), 2);
-        assert_eq!((right[0].fixed, right[0].start, right[0].end), (1920.0, 0.0, 500.0));
-        assert_eq!((right[1].fixed, right[1].start, right[1].end), (3840.0, 500.0, 1580.0));
+        assert_eq!(
+            (right[0].fixed, right[0].start, right[0].end),
+            (1920.0, 0.0, 500.0)
+        );
+        assert_eq!(
+            (right[1].fixed, right[1].start, right[1].end),
+            (3840.0, 500.0, 1580.0)
+        );
     }
 
     #[test]
@@ -447,8 +496,13 @@ mod tests {
     #[test]
     fn roundtrip_between_different_layouts() {
         let mac = Layout::new(vec![disp(1, 0.0, 0.0, 1920.0, 1080.0)]);
-        let hp = Layout::new(vec![disp(1, 0.0, 0.0, 1536.0, 960.0), disp(2, -1920.0, 0.0, 1920.0, 1080.0)]);
-        let c = mac.edge_contact(Side::Right, Point::new(1919.0, 270.0), 1.0).unwrap();
+        let hp = Layout::new(vec![
+            disp(1, 0.0, 0.0, 1536.0, 960.0),
+            disp(2, -1920.0, 0.0, 1920.0, 1080.0),
+        ]);
+        let c = mac
+            .edge_contact(Side::Right, Point::new(1919.0, 270.0), 1.0)
+            .unwrap();
         assert!((c.t - 0.25).abs() < 1e-9);
         let p = hp.entry_point(Side::Left, c.t, 2.0).unwrap();
         assert_eq!(p, Point::new(-1918.0, 270.0));

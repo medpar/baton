@@ -11,10 +11,12 @@ use std::thread::JoinHandle;
 use baton_core::geometry::Point;
 use baton_core::keys::{self, Key, k};
 use core_foundation_sys::base::CFRelease;
-use core_foundation_sys::mach_port::{CFMachPortCreateRunLoopSource, CFMachPortInvalidate, CFMachPortRef};
+use core_foundation_sys::mach_port::{
+    CFMachPortCreateRunLoopSource, CFMachPortInvalidate, CFMachPortRef,
+};
 use core_foundation_sys::runloop::{
-    CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRef, CFRunLoopRemoveSource, CFRunLoopRun, CFRunLoopStop,
-    kCFRunLoopCommonModes,
+    CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRef, CFRunLoopRemoveSource, CFRunLoopRun,
+    CFRunLoopStop, kCFRunLoopCommonModes,
 };
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
@@ -133,7 +135,11 @@ pub fn start_hook(shared: Arc<HookShared>, tx: EventTx) -> Result<HookHandle, Sy
         })
         .map_err(|e| SysError::Other(e.to_string()))?;
     match ready_rx.recv() {
-        Ok(Ok(rl)) => Ok(HookHandle { run_loop: Arc::new(AtomicUsize::new(rl)), alive, thread: Some(thread) }),
+        Ok(Ok(rl)) => Ok(HookHandle {
+            run_loop: Arc::new(AtomicUsize::new(rl)),
+            alive,
+            thread: Some(thread),
+        }),
         Ok(Err(e)) => {
             let _ = thread.join();
             Err(SysError::Permission(e))
@@ -142,7 +148,12 @@ pub fn start_hook(shared: Arc<HookShared>, tx: EventTx) -> Result<HookHandle, Sy
     }
 }
 
-unsafe extern "C" fn tap_callback(_proxy: CGEventTapProxy, etype: u32, event: CGEventRef, user: *mut c_void) -> CGEventRef {
+unsafe extern "C" fn tap_callback(
+    _proxy: CGEventTapProxy,
+    etype: u32,
+    event: CGEventRef,
+    user: *mut c_void,
+) -> CGEventRef {
     // SAFETY: `user` is the TapCtx owned by the tap thread, and callbacks run
     // on that thread only.
     let ctx = unsafe { &mut *(user as *mut TapCtx) };
@@ -167,7 +178,9 @@ unsafe fn handle(ctx: &mut TapCtx, etype: u32, event: CGEventRef) -> bool {
                 let code = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) as u16;
                 let repeat = CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0;
                 match keys::from_mac(code) {
-                    Some(key) => ctx.core.on_key(key, etype == kCGEventKeyDown, repeat, injected),
+                    Some(key) => ctx
+                        .core
+                        .on_key(key, etype == kCGEventKeyDown, repeat, injected),
                     None => false,
                 }
             }
@@ -185,29 +198,48 @@ unsafe fn handle(ctx: &mut TapCtx, etype: u32, event: CGEventRef) -> bool {
                     None => false,
                 }
             }
-            kCGEventMouseMoved | kCGEventLeftMouseDragged | kCGEventRightMouseDragged | kCGEventOtherMouseDragged => {
+            kCGEventMouseMoved
+            | kCGEventLeftMouseDragged
+            | kCGEventRightMouseDragged
+            | kCGEventOtherMouseDragged => {
                 let p = CGEventGetLocation(event);
                 let dx = CGEventGetIntegerValueField(event, kCGMouseEventDeltaX) as f64;
                 let dy = CGEventGetIntegerValueField(event, kCGMouseEventDeltaY) as f64;
-                ctx.core.on_mouse_move(Point::new(p.x, p.y), (dx, dy), injected)
+                ctx.core
+                    .on_mouse_move(Point::new(p.x, p.y), (dx, dy), injected)
             }
-            kCGEventLeftMouseDown | kCGEventLeftMouseUp => ctx.core.on_button(0, etype == kCGEventLeftMouseDown, injected),
-            kCGEventRightMouseDown | kCGEventRightMouseUp => ctx.core.on_button(1, etype == kCGEventRightMouseDown, injected),
+            kCGEventLeftMouseDown | kCGEventLeftMouseUp => {
+                ctx.core
+                    .on_button(0, etype == kCGEventLeftMouseDown, injected)
+            }
+            kCGEventRightMouseDown | kCGEventRightMouseUp => {
+                ctx.core
+                    .on_button(1, etype == kCGEventRightMouseDown, injected)
+            }
             kCGEventOtherMouseDown | kCGEventOtherMouseUp => {
-                let b = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber).clamp(2, 7) as u8;
-                ctx.core.on_button(b, etype == kCGEventOtherMouseDown, injected)
+                let b =
+                    CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber).clamp(2, 7) as u8;
+                ctx.core
+                    .on_button(b, etype == kCGEventOtherMouseDown, injected)
             }
             kCGEventScrollWheel => {
-                let continuous = CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) != 0;
+                let continuous =
+                    CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) != 0;
                 let (dx, dy) = if continuous {
                     (
-                        CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) as f64 * 4.0,
-                        CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1) as f64 * 4.0,
+                        CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2)
+                            as f64
+                            * 4.0,
+                        CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1)
+                            as f64
+                            * 4.0,
                     )
                 } else {
                     (
-                        CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2) * 120.0,
-                        CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1) * 120.0,
+                        CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2)
+                            * 120.0,
+                        CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1)
+                            * 120.0,
                     )
                 };
                 ctx.core.on_wheel(dx, dy, injected)
@@ -221,14 +253,54 @@ unsafe fn handle(ctx: &mut TapCtx, etype: u32, event: CGEventRef) -> bool {
 /// tell left from right and whether the key went down or up.
 fn handle_flags(ctx: &mut TapCtx, code: u16, flags: u64, injected: bool) -> bool {
     let (key, device_bit, both_bits, generic): (Key, u64, u64, u64) = match code {
-        0x37 => (k::LGUI, NX_DEVICELCMDKEYMASK, NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK, kCGEventFlagMaskCommand),
-        0x36 => (k::RGUI, NX_DEVICERCMDKEYMASK, NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK, kCGEventFlagMaskCommand),
-        0x38 => (k::LSHIFT, NX_DEVICELSHIFTKEYMASK, NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK, kCGEventFlagMaskShift),
-        0x3C => (k::RSHIFT, NX_DEVICERSHIFTKEYMASK, NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK, kCGEventFlagMaskShift),
-        0x3A => (k::LALT, NX_DEVICELALTKEYMASK, NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK, kCGEventFlagMaskAlternate),
-        0x3D => (k::RALT, NX_DEVICERALTKEYMASK, NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK, kCGEventFlagMaskAlternate),
-        0x3B => (k::LCTRL, NX_DEVICELCTLKEYMASK, NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK, kCGEventFlagMaskControl),
-        0x3E => (k::RCTRL, NX_DEVICERCTLKEYMASK, NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK, kCGEventFlagMaskControl),
+        0x37 => (
+            k::LGUI,
+            NX_DEVICELCMDKEYMASK,
+            NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK,
+            kCGEventFlagMaskCommand,
+        ),
+        0x36 => (
+            k::RGUI,
+            NX_DEVICERCMDKEYMASK,
+            NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK,
+            kCGEventFlagMaskCommand,
+        ),
+        0x38 => (
+            k::LSHIFT,
+            NX_DEVICELSHIFTKEYMASK,
+            NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK,
+            kCGEventFlagMaskShift,
+        ),
+        0x3C => (
+            k::RSHIFT,
+            NX_DEVICERSHIFTKEYMASK,
+            NX_DEVICELSHIFTKEYMASK | NX_DEVICERSHIFTKEYMASK,
+            kCGEventFlagMaskShift,
+        ),
+        0x3A => (
+            k::LALT,
+            NX_DEVICELALTKEYMASK,
+            NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK,
+            kCGEventFlagMaskAlternate,
+        ),
+        0x3D => (
+            k::RALT,
+            NX_DEVICERALTKEYMASK,
+            NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK,
+            kCGEventFlagMaskAlternate,
+        ),
+        0x3B => (
+            k::LCTRL,
+            NX_DEVICELCTLKEYMASK,
+            NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK,
+            kCGEventFlagMaskControl,
+        ),
+        0x3E => (
+            k::RCTRL,
+            NX_DEVICERCTLKEYMASK,
+            NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK,
+            kCGEventFlagMaskControl,
+        ),
         0x39 => {
             // Caps Lock reports one flags-changed event per press.
             if injected {
@@ -240,7 +312,11 @@ fn handle_flags(ctx: &mut TapCtx, code: u16, flags: u64, injected: bool) -> bool
         }
         _ => return false,
     };
-    let down = if flags & both_bits != 0 { flags & device_bit != 0 } else { flags & generic != 0 };
+    let down = if flags & both_bits != 0 {
+        flags & device_bit != 0
+    } else {
+        flags & generic != 0
+    };
     ctx.core.on_key(key, down, false, injected)
 }
 

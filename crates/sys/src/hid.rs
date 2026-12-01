@@ -9,7 +9,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use baton_core::hidpp::{
-    self, DEVICE_DIRECT, HostInfo, Request, Response, USAGE_PAGE_BLE, USAGE_PAGE_USB, VENDOR_LOGITECH, feature,
+    self, DEVICE_DIRECT, HostInfo, Request, Response, USAGE_PAGE_BLE, USAGE_PAGE_USB,
+    VENDOR_LOGITECH, feature,
 };
 use hidapi::{BusType, HidApi, HidDevice};
 use parking_lot::Mutex;
@@ -60,7 +61,8 @@ pub fn scan() -> Result<Vec<Candidate>, HidError> {
     for d in api.device_list() {
         let page = d.usage_page();
         let usage = d.usage();
-        let hidpp_iface = (page == USAGE_PAGE_BLE && usage == 0x0202) || (page == USAGE_PAGE_USB && usage == 0x0002);
+        let hidpp_iface = (page == USAGE_PAGE_BLE && usage == 0x0202)
+            || (page == USAGE_PAGE_USB && usage == 0x0002);
         if !hidpp_iface {
             continue;
         }
@@ -90,7 +92,12 @@ impl Hidpp {
     pub fn open(c: &Candidate) -> Result<Self, HidError> {
         let api = api()?;
         let dev = api.lock().open_path(&c.path)?;
-        Ok(Self { dev, index: DEVICE_DIRECT, features: HashMap::new(), candidate: c.clone() })
+        Ok(Self {
+            dev,
+            index: DEVICE_DIRECT,
+            features: HashMap::new(),
+            candidate: c.clone(),
+        })
     }
 
     fn request(&mut self, req: Request, timeout: Duration) -> Result<Response, HidError> {
@@ -102,11 +109,15 @@ impl Hidpp {
             if left.is_zero() {
                 return Err(HidError::Timeout);
             }
-            let n = self.dev.read_timeout(&mut buf, left.as_millis().clamp(1, 1000) as i32)?;
+            let n = self
+                .dev
+                .read_timeout(&mut buf, left.as_millis().clamp(1, 1000) as i32)?;
             if n == 0 {
                 continue;
             }
-            let Some(r) = Response::parse(&buf[..n]) else { continue };
+            let Some(r) = Response::parse(&buf[..n]) else {
+                continue;
+            };
             if r.device != req.device || r.sw_id != req.sw_id {
                 continue;
             }
@@ -127,15 +138,25 @@ impl Hidpp {
         if let Some(v) = self.features.get(&id) {
             return Ok(*v);
         }
-        let r = self.request(Request::get_feature(self.index, id), Duration::from_millis(600))?;
-        let idx = r.params.first().copied().filter(|i| *i != 0 || id == feature::ROOT);
+        let r = self.request(
+            Request::get_feature(self.index, id),
+            Duration::from_millis(600),
+        )?;
+        let idx = r
+            .params
+            .first()
+            .copied()
+            .filter(|i| *i != 0 || id == feature::ROOT);
         self.features.insert(id, idx);
         Ok(idx)
     }
 
     fn call(&mut self, id: u16, function: u8, params: &[u8]) -> Result<Vec<u8>, HidError> {
         let idx = self.feature(id)?.ok_or(HidError::Unsupported(id))?;
-        let r = self.request(Request::new(self.index, idx, function, params), Duration::from_millis(600))?;
+        let r = self.request(
+            Request::new(self.index, idx, function, params),
+            Duration::from_millis(600),
+        )?;
         Ok(r.params)
     }
 
@@ -151,7 +172,9 @@ impl Hidpp {
     /// Move the device to Easy-Switch channel `channel` (zero-based). The
     /// device drops this connection immediately, so no reply is awaited.
     pub fn set_host(&mut self, channel: u8) -> Result<(), HidError> {
-        let idx = self.feature(feature::CHANGE_HOST)?.ok_or(HidError::Unsupported(feature::CHANGE_HOST))?;
+        let idx = self
+            .feature(feature::CHANGE_HOST)?
+            .ok_or(HidError::Unsupported(feature::CHANGE_HOST))?;
         let req = Request::new(self.index, idx, 1, &[channel]);
         self.dev.write(&req.encode())?;
         Ok(())
@@ -167,21 +190,28 @@ impl Hidpp {
     }
 
     pub fn unit_id(&mut self) -> Option<String> {
-        self.call(feature::DEVICE_INFO, 0, &[]).ok().and_then(|p| hidpp::parse_unit_id(&p))
+        self.call(feature::DEVICE_INFO, 0, &[])
+            .ok()
+            .and_then(|p| hidpp::parse_unit_id(&p))
     }
 
     pub fn name(&mut self) -> Option<String> {
         let len = *self.call(feature::DEVICE_NAME, 0, &[]).ok()?.first()? as usize;
         let mut name = Vec::with_capacity(len);
         while name.len() < len {
-            let chunk = self.call(feature::DEVICE_NAME, 1, &[name.len() as u8]).ok()?;
+            let chunk = self
+                .call(feature::DEVICE_NAME, 1, &[name.len() as u8])
+                .ok()?;
             let take = (len - name.len()).min(chunk.len());
             if take == 0 {
                 break;
             }
             name.extend_from_slice(&chunk[..take]);
         }
-        let s = String::from_utf8_lossy(&name).trim_matches(char::from(0)).trim().to_string();
+        let s = String::from_utf8_lossy(&name)
+            .trim_matches(char::from(0))
+            .trim()
+            .to_string();
         if s.is_empty() { None } else { Some(s) }
     }
 }
@@ -201,12 +231,24 @@ pub fn probe_all() -> Vec<LogiDevice> {
     let Ok(cands) = scan() else { return Vec::new() };
     let mut out = Vec::new();
     for c in cands {
-        let Ok(mut dev) = Hidpp::open(&c) else { continue };
-        let Ok(Some(host)) = dev.host_info() else { continue };
-        let unit_id = dev.unit_id().unwrap_or_else(|| format!("PID{:04X}", c.product_id));
+        let Ok(mut dev) = Hidpp::open(&c) else {
+            continue;
+        };
+        let Ok(Some(host)) = dev.host_info() else {
+            continue;
+        };
+        let unit_id = dev
+            .unit_id()
+            .unwrap_or_else(|| format!("PID{:04X}", c.product_id));
         let name = dev.name().unwrap_or_else(|| c.product.clone());
         let battery = dev.battery();
-        out.push(LogiDevice { candidate: c, unit_id, name, host, battery });
+        out.push(LogiDevice {
+            candidate: c,
+            unit_id,
+            name,
+            host,
+            battery,
+        });
     }
     out
 }
@@ -218,7 +260,9 @@ pub fn switch_device(unit_id: Option<&str>, channel: u8) -> Result<LogiDevice, H
     let dev = devices
         .into_iter()
         .find(|d| unit_id.is_none_or(|u| d.unit_id == u))
-        .ok_or(HidError::Unavailable("no Easy-Switch device connected".into()))?;
+        .ok_or(HidError::Unavailable(
+            "no Easy-Switch device connected".into(),
+        ))?;
     if channel >= dev.host.host_count {
         return Err(HidError::Device("channel out of range"));
     }

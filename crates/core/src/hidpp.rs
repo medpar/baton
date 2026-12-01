@@ -41,7 +41,13 @@ pub struct Request {
 
 impl Request {
     pub fn new(device: u8, feature_index: u8, function: u8, params: &[u8]) -> Self {
-        Self { device, feature_index, function, sw_id: SW_ID, params: params.to_vec() }
+        Self {
+            device,
+            feature_index,
+            function,
+            sw_id: SW_ID,
+            params: params.to_vec(),
+        }
     }
 
     pub fn encode(&self) -> [u8; LONG_LEN] {
@@ -126,7 +132,10 @@ pub fn parse_host_info(params: &[u8]) -> Option<HostInfo> {
     if params.len() < 2 || params[0] == 0 {
         return None;
     }
-    Some(HostInfo { host_count: params[0], current: params[1] })
+    Some(HostInfo {
+        host_count: params[0],
+        current: params[1],
+    })
 }
 
 /// Battery percentage from UNIFIED_BATTERY.getStatus (fn 1) or BATTERY_STATUS fn 0.
@@ -191,7 +200,13 @@ mod tests {
         rep[..6].copy_from_slice(&[0x11, 0xFF, 0x0A, 0x0B, 0x03, 0x01]);
         let resp = Response::parse(&rep).unwrap();
         assert!(resp.answers(&req));
-        assert_eq!(parse_host_info(&resp.params), Some(HostInfo { host_count: 3, current: 1 }));
+        assert_eq!(
+            parse_host_info(&resp.params),
+            Some(HostInfo {
+                host_count: 3,
+                current: 1
+            })
+        );
     }
 
     #[test]
@@ -206,7 +221,10 @@ mod tests {
 
     #[test]
     fn unit_id() {
-        assert_eq!(parse_unit_id(&[2, 0xDE, 0xAD, 0xBE, 0xEF, 0]), Some("DEADBEEF".into()));
+        assert_eq!(
+            parse_unit_id(&[2, 0xDE, 0xAD, 0xBE, 0xEF, 0]),
+            Some("DEADBEEF".into())
+        );
         assert_eq!(parse_unit_id(&[2, 0, 0, 0, 0]), None);
     }
 }

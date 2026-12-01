@@ -4,7 +4,10 @@ fn main() {
     match baton_sys::hid::scan() {
         Ok(c) => {
             for d in &c {
-                println!("  {:?} pid={:04x} bt={} path={:?}", d.product, d.product_id, d.bluetooth, d.path);
+                println!(
+                    "  {:?} pid={:04x} bt={} path={:?}",
+                    d.product, d.product_id, d.bluetooth, d.path
+                );
             }
         }
         Err(e) => println!("  scan error: {e}"),
@@ -13,7 +16,11 @@ fn main() {
     for d in baton_sys::hid::probe_all() {
         println!(
             "  {} unit={} channel={}/{} battery={:?}",
-            d.name, d.unit_id, d.host.current + 1, d.host.host_count, d.battery
+            d.name,
+            d.unit_id,
+            d.host.current + 1,
+            d.host.host_count,
+            d.battery
         );
     }
     println!("== Displays ==");
@@ -22,8 +29,15 @@ fn main() {
     }
     println!("== DDC monitors ==");
     for m in baton_sys::platform::ddc_monitors() {
-        println!("  {} input={:?}", m.name, m.input.map(|i| format!("0x{i:02X}")));
+        println!(
+            "  {} input={:?}",
+            m.name,
+            m.input.map(|i| format!("0x{i:02X}"))
+        );
     }
-    println!("== Permissions ==\n  {:?}", baton_sys::platform::permissions());
+    println!(
+        "== Permissions ==\n  {:?}",
+        baton_sys::platform::permissions()
+    );
     println!("== Computer ==\n  {}", baton_sys::platform::computer_name());
 }
