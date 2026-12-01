@@ -1,0 +1,61 @@
+name: Release
+
+# Push a tag like v0.2.0 (scripts/release.sh does it) to build signed
+# installers for macOS (Apple silicon) and Windows, publish them as a GitHub
+# Release and refresh latest.json, which the in-app updater reads.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            platform: macos-latest
+            args: --target aarch64-apple-darwin
+          - name: Windows
+            platform: windows-latest
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ matrix.name == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.name == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.name == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Baton v__VERSION__
+          releaseBody: |
+            **macOS (Apple silicon):** download `Baton_<version>_aarch64.dmg`, open it and drag Baton to Applications. The first time, right-click Baton → Open (it is signed with Baton's own certificate, not an Apple Developer ID).
+            **Windows:** download `Baton_<version>_x64-setup.exe` and run it. If SmartScreen appears, choose More info → Run anyway.
+
+            Installed copies update themselves automatically.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}

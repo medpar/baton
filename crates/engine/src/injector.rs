@@ -55,6 +55,8 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
     } else {
         None
     };
+    #[cfg(windows)]
+    let mut helper = baton_sys::platform::helper::HelperClient::default();
     let mut pending: Option<Input> = None;
     loop {
         let input = match pending.take() {
@@ -65,6 +67,51 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
             },
         };
         let Some(inj) = inj.as_mut() else { continue };
+        // With the Windows helper installed, input goes through it so it also
+        // reaches the sign-in screen, UAC prompts and elevated apps.
+        #[cfg(windows)]
+        {
+            let scaled = match input {
+                Input::Move { mut dx, mut dy } => {
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            Input::Move { dx: x, dy: y } => {
+                                dx += x;
+                                dy += y;
+                            }
+                            other => {
+                                pending = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    let s = speeds.pointer() as f32;
+                    Input::Move {
+                        dx: dx * s,
+                        dy: dy * s,
+                    }
+                }
+                Input::Wheel { dx, dy } => {
+                    let s = speeds.scroll() as f32;
+                    Input::Wheel {
+                        dx: dx * s,
+                        dy: dy * s,
+                    }
+                }
+                other => other,
+            };
+            if helper.send(&scaled) {
+                continue;
+            }
+            if let Input::Move { dx, dy } = scaled {
+                inj.move_rel(dx as f64, dy as f64);
+                continue;
+            }
+            if let Input::Wheel { dx, dy } = scaled {
+                inj.wheel(dx as f64, dy as f64);
+                continue;
+            }
+        }
         match input {
             Input::Move { mut dx, mut dy } => {
                 // Coalesce queued moves into one event.

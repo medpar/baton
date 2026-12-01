@@ -188,7 +188,20 @@ pub struct Engine {
     last_activity_sent: Instant,
     last_input_sent: Instant,
     last_slow_tick: Instant,
+    hotkeys_suspended_until: Option<Instant>,
+    addresses: Vec<String>,
     dirty: bool,
+}
+
+/// This computer's LAN address (no packet is sent).
+fn local_addresses() -> Vec<String> {
+    let probe = || -> Option<String> {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.connect("192.0.2.1:9").ok()?;
+        let ip = s.local_addr().ok()?.ip();
+        (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
+    };
+    probe().into_iter().collect()
 }
 
 pub fn load_config(path: &Path) -> Config {
@@ -305,6 +318,8 @@ impl Engine {
             last_activity_sent: long_ago,
             last_input_sent: long_ago,
             last_slow_tick: long_ago,
+            hotkeys_suspended_until: None,
+            addresses: local_addresses(),
             dirty: true,
         };
         Ok((
@@ -540,7 +555,11 @@ impl Engine {
             block_while_dragging: s.block_while_dragging,
         };
         let require_modifier = (s.trigger == Trigger::Modifier).then(|| mods_for(s.modifier));
-        let hotkeys: Vec<Hotkey> = self.cfg.hotkeys.iter().filter_map(|h| h.parsed()).collect();
+        let hotkeys: Vec<Hotkey> = if self.hotkeys_suspended_until.is_some() {
+            Vec::new()
+        } else {
+            self.cfg.hotkeys.iter().filter_map(|h| h.parsed()).collect()
+        };
         let edges = !armed.is_empty();
         let hc = HookConfig {
             layout: Layout::new(self.displays.clone()),
@@ -705,6 +724,11 @@ impl Engine {
                     };
                     platform::open_permission_settings(k);
                 }
+            }
+            Command::SuspendHotkeys { suspend } => {
+                self.hotkeys_suspended_until =
+                    suspend.then(|| Instant::now() + Duration::from_secs(60));
+                self.apply_hook_config();
             }
             Command::Shutdown => {}
         }
@@ -2144,9 +2168,17 @@ impl Engine {
                 }
             }
         }
+        if self.hotkeys_suspended_until.is_some_and(|t| now > t) {
+            self.hotkeys_suspended_until = None;
+            self.apply_hook_config();
+        }
         // Slow housekeeping.
         if self.last_slow_tick.elapsed() >= Duration::from_secs(2) {
             self.last_slow_tick = now;
+            let addrs = local_addresses();
+            if addrs != self.addresses && !addrs.is_empty() {
+                self.addresses = addrs;
+            }
             self.refresh_displays();
             self.refresh_permissions();
             if self.hook.is_none() && self.permissions.all_granted() {
@@ -2288,7 +2320,7 @@ impl Engine {
                 version: baton_core::APP_VERSION.into(),
                 fingerprint: baton_net_short(&self.id.fingerprint),
                 port: self.net.port(),
-                addresses: Vec::new(),
+                addresses: self.addresses.clone(),
             },
             active: self.active.clone(),
             active_name: self.peer_name(&self.active),

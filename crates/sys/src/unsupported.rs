@@ -67,6 +67,9 @@ pub fn secure_input_active() -> bool {
 pub fn computer_name() -> String {
     "Computer".into()
 }
+pub fn idle_seconds() -> f64 {
+    0.0
+}
 pub fn clipboard_change_count() -> u64 {
     0
 }

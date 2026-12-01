@@ -418,6 +418,12 @@ pub fn computer_name() -> String {
     }
 }
 
+/// Seconds since the last physical keyboard or mouse input on this computer.
+pub fn idle_seconds() -> f64 {
+    // SAFETY: read-only query; u32::MAX is kCGAnyInputEventType.
+    unsafe { CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, u32::MAX) }
+}
+
 pub fn clipboard_change_count() -> u64 {
     objc2::rc::autoreleasepool(|_| {
         // SAFETY: documented NSPasteboard API.

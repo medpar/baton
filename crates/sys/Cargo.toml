@@ -22,6 +22,7 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
@@ -40,6 +41,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_IO",
   "Win32_Storage_FileSystem",
   "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_System_Services",
   "Win32_System_Shutdown",
   "Win32_System_SystemInformation",

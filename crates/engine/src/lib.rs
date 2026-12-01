@@ -40,13 +40,25 @@ pub enum Target {
     Peer(String),
 }
 
+/// `null` means "clear", a missing field means "unchanged".
+fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(de).map(Some)
+}
+
 /// Partial update of one paired computer's settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PeerPatch {
     pub name: Option<String>,
+    #[serde(deserialize_with = "double_option")]
     pub side: Option<Option<Side>>,
+    #[serde(deserialize_with = "double_option")]
     pub mouse_channel: Option<Option<u8>>,
+    #[serde(deserialize_with = "double_option")]
     pub monitor_input: Option<Option<u16>>,
     pub key_remap: Option<KeyRemap>,
     pub enabled: Option<bool>,
@@ -103,6 +115,11 @@ pub enum Command {
     RequestPermissions,
     OpenPermissionSettings {
         kind: String,
+    },
+    /// Ignore global shortcuts while the settings window records a new one
+    /// (resumes by itself after a minute).
+    SuspendHotkeys {
+        suspend: bool,
     },
     Shutdown,
 }
@@ -304,6 +321,42 @@ pub fn start(opts: EngineOptions) -> Result<EngineHandle, EngineError> {
         }),
         Ok(Err(e)) => Err(EngineError::Start(e)),
         Err(_) => Err(EngineError::Start("engine thread exited".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_json_shapes() {
+        let c: Command = serde_json::from_str(r#"{"cmd":"switch","target":"next"}"#).unwrap();
+        assert_eq!(
+            c,
+            Command::Switch {
+                target: Target::Next
+            }
+        );
+        let c: Command =
+            serde_json::from_str(r#"{"cmd":"switch","target":{"peer":"HP"}}"#).unwrap();
+        assert_eq!(
+            c,
+            Command::Switch {
+                target: Target::Peer("HP".into())
+            }
+        );
+        let c: Command = serde_json::from_str(
+            r#"{"cmd":"set_peer","id":"x","patch":{"side":null,"mouse_channel":1}}"#,
+        )
+        .unwrap();
+        let Command::SetPeer { patch, .. } = c else {
+            panic!()
+        };
+        assert_eq!(patch.side, Some(None));
+        assert_eq!(patch.mouse_channel, Some(Some(1)));
+        assert_eq!(patch.monitor_input, None);
+        let c: Command = serde_json::from_str(r#"{"cmd":"toggle_lock"}"#).unwrap();
+        assert_eq!(c, Command::ToggleLock);
     }
 }
 

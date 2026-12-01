@@ -6,6 +6,7 @@
 //! low-level mouse hooks report.
 
 mod ddc;
+pub mod helper;
 mod inject;
 mod llhook;
 
@@ -369,6 +370,23 @@ pub fn computer_name() -> String {
         "Windows PC".into()
     } else {
         name
+    }
+}
+
+/// Seconds since the last keyboard or mouse input in this session.
+pub fn idle_seconds() -> f64 {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: plain queries into a correctly sized local struct.
+    unsafe {
+        if GetLastInputInfo(&mut info) == 0 {
+            return 0.0;
+        }
+        GetTickCount().wrapping_sub(info.dwTime) as f64 / 1000.0
     }
 }
 
