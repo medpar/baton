@@ -84,9 +84,11 @@
     <Row label="Launch at login" description="Start Baton quietly in the {isMac ? 'menu bar' : 'system tray'} when you sign in.">
       <Toggle label="Launch at login" checked={g.launch_at_login} onchange={(v) => app.setConfig((c) => (c.general.launch_at_login = v))} />
     </Row>
-    <Row label="Show switch indicator" description="Briefly name the computer you switched to, on its screen.">
-      <Toggle label="Show switch indicator" checked={g.show_hud} onchange={(v) => app.setConfig((c) => (c.general.show_hud = v))} />
-    </Row>
+    {#if isMac}
+      <Row label="Show switch indicator" description="Briefly name the computer you switched to, on its screen.">
+        <Toggle label="Show switch indicator" checked={g.show_hud} onchange={(v) => app.setConfig((c) => (c.general.show_hud = v))} />
+      </Row>
+    {/if}
     <Row
       label="Stay awake while I use another computer"
       description="Keeps this computer awake and unlocked while it sends its keyboard elsewhere. A locked {isMac ? 'Mac' : 'PC'} can't forward keys."
