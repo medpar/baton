@@ -449,7 +449,7 @@ fn apply(inj: &mut Injector, input: Input) {
         Input::Move { dx, dy } => inj.move_rel(dx as f64, dy as f64),
         Input::Wheel { dx, dy } => inj.wheel(dx as f64, dy as f64),
         Input::ReleaseAll => inj.release_all(),
-        Input::KeepAlive => {}
+        Input::KeepAlive | Input::HeldMods(_) => {}
     }
 }
 

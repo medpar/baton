@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 use crate::geometry::{Display, Side};
-use crate::keys::Key;
+use crate::keys::{Key, Mods};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const ALPN: &[u8] = b"baton/1";
@@ -232,6 +232,10 @@ pub enum Input {
     /// Release every key and button the sender pressed on the receiver.
     ReleaseAll,
     KeepAlive,
+    /// Modifiers physically held on the sender's keyboard, before any
+    /// remapping (sent when they change). Lets "hold Ctrl and move to the
+    /// edge" work on the receiver even when Ctrl arrives as another key.
+    HeldMods(Mods),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -58,6 +58,8 @@ jobs:
       - run: cargo build -p baton-app -p baton-sys --examples --bins --locked
       - name: Input hook self-test
         run: cargo run -p baton-sys --example hook_selftest --locked
+      - name: End to end (real Windows engine + simulated Mac)
+        run: cargo run -p baton-engine --example e2e_windows --locked
       - name: App smoke test
         shell: pwsh
         run: |

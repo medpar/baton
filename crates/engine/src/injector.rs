@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use baton_core::protocol::Input;
+use baton_sys::hook::HookShared;
 
 /// Pointer/scroll speed multipliers shared with the engine.
 #[derive(Default)]
@@ -35,15 +36,15 @@ impl Speeds {
 }
 
 /// Start the injection thread. Without hardware the input is dropped.
-pub fn spawn(hardware: bool, speeds: Arc<Speeds>) -> Sender<Input> {
+pub fn spawn(hardware: bool, speeds: Arc<Speeds>, shared: Arc<HookShared>) -> Sender<Input> {
     let (tx, rx) = channel::<Input>();
     let _ = std::thread::Builder::new()
         .name("baton-inject".into())
-        .spawn(move || run(rx, hardware, speeds));
+        .spawn(move || run(rx, hardware, speeds, shared));
     tx
 }
 
-fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
+fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>, shared: Arc<HookShared>) {
     let mut inj = if hardware {
         match baton_sys::platform::Injector::new() {
             Ok(i) => Some(i),
@@ -70,6 +71,16 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
                 Err(_) => return,
             },
         };
+        // Physical modifiers on the other keyboard feed this computer's
+        // "hold a key and move to the edge" check; they are not typed.
+        match input {
+            Input::HeldMods(m) => {
+                shared.set_remote_mods(m);
+                continue;
+            }
+            Input::ReleaseAll => shared.set_remote_mods(baton_core::keys::Mods::NONE),
+            _ => {}
+        }
         let Some(inj) = inj.as_mut() else { continue };
         // With the Windows helper installed, input typed while the sign-in or
         // lock screen is up goes through it (normal apps can't reach that
@@ -148,7 +159,7 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
                 inj.wheel(dx as f64 * s, dy as f64 * s);
             }
             Input::ReleaseAll => inj.release_all(),
-            Input::KeepAlive => {}
+            Input::KeepAlive | Input::HeldMods(_) => {}
         }
     }
 }
