@@ -135,6 +135,11 @@
     <Row label="Logs" description={app.info?.logDir ?? ""}>
       <Button icon="folder" onclick={() => api.openFolder("logs")}>Open</Button>
     </Row>
+    {#each snap.peers.filter((p) => p.connected) as p (p.id)}
+      <Row label="Log from {p.name}" description="Copies its recent log into this computer's log folder, for troubleshooting.">
+        <Button onclick={() => app.send({ cmd: "fetch_logs", target: { peer: p.id } })}>Get</Button>
+      </Row>
+    {/each}
     <Row label="Settings and identity" description={app.info?.dataDir ?? ""}>
       <Button icon="folder" onclick={() => api.openFolder("data")}>Open</Button>
     </Row>

@@ -25,6 +25,10 @@ pub enum Request {
     Update {
         install: bool,
     },
+    /// Fetch another computer's recent log (troubleshooting).
+    Logs {
+        peer: String,
+    },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -107,6 +111,7 @@ async fn handle(conn: Stream, engine: EngineHandle, app: AppHandle) {
             reply(&engine.snapshot(), true, "Opened Baton settings".into())
         }
         Ok(Request::Command(cmd)) => run_command(&engine, cmd).await,
+        Ok(Request::Logs { peer }) => fetch_logs(&engine, &peer).await,
         Ok(Request::Update { install }) => {
             let s = engine.snapshot();
             match crate::update::check(&app).await {
@@ -146,6 +151,41 @@ async fn handle(conn: Stream, engine: EngineHandle, app: AppHandle) {
     let mut text = serde_json::to_string(&out).unwrap_or_else(|_| "{}".into());
     text.push('\n');
     let _ = (&conn).write_all(text.as_bytes()).await;
+}
+
+async fn fetch_logs(engine: &EngineHandle, peer: &str) -> Reply {
+    let s = engine.snapshot();
+    let want = peer.trim();
+    let found = s.peers.iter().find(|p| {
+        p.connected && (want.is_empty() || p.id == want || p.name.eq_ignore_ascii_case(want))
+    });
+    let Some(p) = found else {
+        let msg = if want.is_empty() {
+            "No other computer is connected".to_string()
+        } else {
+            format!("{want} is not connected")
+        };
+        return reply(&s, false, msg);
+    };
+    let path = baton_engine::peer_log_path(&crate::paths::data_dir(), &p.id, &p.name);
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let before = modified(&path);
+    engine.send(Command::FetchLogs {
+        target: baton_engine::Target::Peer(p.id.clone()),
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        if modified(&path).is_some_and(|m| Some(m) != before) {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            return reply(&engine.snapshot(), true, text);
+        }
+    }
+    reply(
+        &engine.snapshot(),
+        false,
+        format!("{} did not send its log", p.name),
+    )
 }
 
 async fn run_command(engine: &EngineHandle, cmd: Command) -> Reply {
@@ -278,7 +318,7 @@ pub fn request(req: &Request) -> Result<Reply, String> {
             .await
             .map_err(|e| e.to_string())?;
         let mut lines = BufReader::new(&conn).lines();
-        match tokio::time::timeout(Duration::from_secs(6), lines.next_line()).await {
+        match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
             Ok(Ok(Some(l))) => serde_json::from_str::<Reply>(&l).map_err(|e| e.to_string()),
             _ => Err("Baton did not answer".into()),
         }

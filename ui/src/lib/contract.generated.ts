@@ -464,6 +464,12 @@ export const commands: Command[] = [
     "suspend": true
   },
   {
+    "cmd": "fetch_logs",
+    "target": {
+      "peer": "HP EliteBook"
+    }
+  },
+  {
     "cmd": "shutdown"
   }
 ];

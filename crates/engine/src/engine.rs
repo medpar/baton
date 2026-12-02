@@ -166,6 +166,12 @@ pub struct Engine {
     out_switch: Option<OutSwitch>,
     in_switch: Option<InSwitch>,
     next_switch_id: u64,
+    /// Log requests sent to other computers, awaiting their reply.
+    pending_logs: HashSet<u64>,
+    /// An Easy-Switch mouse has answered over HID++ on this computer.
+    hidpp_seen: bool,
+    /// An external pointing device moved here in the last minute (Windows).
+    pointer_moving: bool,
 
     mice: Vec<LogiDevice>,
     mouse_paths: Vec<CString>,
@@ -304,6 +310,9 @@ impl Engine {
             out_switch: None,
             in_switch: None,
             next_switch_id: 1,
+            pending_logs: HashSet::new(),
+            hidpp_seen: false,
+            pointer_moving: false,
             mice: Vec::new(),
             mouse_paths: Vec::new(),
             scan_in_flight: false,
@@ -598,7 +607,11 @@ impl Engine {
         // The Logitech mouse normally hops by itself; local pointer input is
         // forwarded only when it is still here (hop impossible), in network
         // mode with an external mouse, or when the trackpad is opted in.
-        let mouse_here = self.managed_mouse().is_some() || !self.opts.hardware;
+        // Where HID++ has never worked (so Baton can't send the mouse away),
+        // a mouse that is moving here is treated as this computer's.
+        let mouse_here = self.managed_mouse().is_some()
+            || !self.opts.hardware
+            || (!self.hidpp_seen && self.pointer_moving);
         let fm = target_ok
             && !paused
             && (m.forward_trackpad
@@ -607,7 +620,10 @@ impl Engine {
                     MouseMode::EasySwitch => m.network_fallback && mouse_here,
                     MouseMode::Off => false,
                 });
-        let (_, was_fm) = self.shared.forwarding();
+        let (was_fk, was_fm) = self.shared.forwarding();
+        if (was_fk, was_fm) != (fk, fm) {
+            tracing::info!("forwarding to the computer in use: keys={fk} pointer={fm}");
+        }
         self.shared.set_forwarding(fk, fm);
         if self.opts.hardware && was_fm != fm {
             platform::set_cursor_frozen(fm);
@@ -756,6 +772,7 @@ impl Engine {
                     platform::open_permission_settings(k);
                 }
             }
+            Command::FetchLogs { target } => self.fetch_logs(target),
             Command::SuspendHotkeys { suspend } => {
                 self.hotkeys_suspended_until =
                     suspend.then(|| Instant::now() + Duration::from_secs(60));
@@ -862,6 +879,129 @@ impl Engine {
         }
         self.save_config();
         self.apply_hook_config();
+    }
+
+    fn fetch_logs(&mut self, target: Target) {
+        let Some(pid) = self
+            .resolve_target(&target)
+            .filter(|p| *p != self.id.device_id)
+        else {
+            self.error("Choose another computer to get its log from");
+            return;
+        };
+        let Some(l) = self.peer_link(&pid).cloned() else {
+            let n = self.peer_name(&pid);
+            self.error(format!("{n} is not connected"));
+            return;
+        };
+        let id = self.next_switch_id;
+        self.next_switch_id += 1;
+        self.pending_logs.insert(id);
+        l.send(Control::LogRequest { id });
+    }
+
+    /// State that explains most problems, for the top of a shared log.
+    fn diagnostics(&self) -> String {
+        use std::fmt::Write;
+        let mut s = String::new();
+        let _ = writeln!(
+            s,
+            "== {} — Baton {} ({:?}) ==",
+            self.cfg.general.name,
+            baton_core::APP_VERSION,
+            Os::current()
+        );
+        let _ = writeln!(
+            s,
+            "in use: {} (this computer: {}), paused: {}, locked: {}",
+            self.peer_name(&self.active.clone()),
+            self.is_active(),
+            self.cfg.general.paused,
+            self.cfg.switching.locked
+        );
+        let mice: Vec<String> = self
+            .mice
+            .iter()
+            .map(|m| {
+                format!(
+                    "{} channel {}/{}",
+                    m.name,
+                    m.host.current + 1,
+                    m.host.host_count
+                )
+            })
+            .collect();
+        let _ = writeln!(
+            s,
+            "mouse: {:?}, network fallback: {}, Easy-Switch mice here: {mice:?}",
+            self.cfg.mouse.mode, self.cfg.mouse.network_fallback
+        );
+        let (fk, fm) = self.shared.forwarding();
+        let _ = writeln!(
+            s,
+            "external devices in use: {:?}, forwarding keys={fk} pointer={fm}, HID++ seen: {}, pointer moving: {}",
+            self.external_input, self.hidpp_seen, self.pointer_moving
+        );
+        let _ = writeln!(
+            s,
+            "monitor: enabled {}, {:?}, this computer's input {:?}, error {:?}",
+            self.cfg.monitor.enabled,
+            self.cfg.monitor.switch_on,
+            self.my_input(),
+            self.monitor.error
+        );
+        let _ = writeln!(
+            s,
+            "trigger: {:?}, displays: {:?}",
+            self.cfg.switching.trigger, self.displays
+        );
+        for p in &self.cfg.peers {
+            let _ = writeln!(
+                s,
+                "peer {}: side {:?} (stamp {}), mouse channel {:?}, monitor input {:?}, connected {}",
+                p.name,
+                p.side,
+                p.side_stamp,
+                p.mouse_channel,
+                p.monitor_input,
+                self.is_connected(&p.id)
+            );
+        }
+        s
+    }
+
+    fn send_logs(&mut self, pid: &str, id: u64) {
+        let Some(link) = self.peer_link(pid).cloned() else {
+            return;
+        };
+        tracing::info!("sending this computer's log to {}", self.peer_name(pid));
+        let dir = self.opts.data_dir.join("logs");
+        let header = self.diagnostics();
+        tokio::task::spawn_blocking(move || {
+            let text = collect_logs(&dir, &header);
+            link.send(Control::LogReply { id, text });
+        });
+    }
+
+    fn on_log_reply(&mut self, pid: &str, id: u64, text: String) {
+        if !self.pending_logs.remove(&id) {
+            return;
+        }
+        let name = self.peer_name(pid);
+        let path = crate::peer_log_path(&self.opts.data_dir, pid, &name);
+        // Written whole, then renamed: readers never see half a log.
+        let part = path.with_extension("log.part");
+        let r = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&part, text))
+            .and_then(|_| std::fs::rename(&part, &path));
+        match r {
+            Ok(()) => self.notice(Notice::Info {
+                message: format!("Saved {name}'s log next to this computer's logs"),
+            }),
+            Err(e) => self.error(format!("Could not save {name}'s log: {e}")),
+        }
     }
 
     /// The user put `id` on `side`: remember when, and tell every computer
@@ -1324,6 +1464,10 @@ impl Engine {
         let Some(devices) = devices else { return };
         let had = self.managed_mouse().map(|m| m.unit_id.clone());
         self.mice = devices;
+        if !self.mice.is_empty() && !self.hidpp_seen {
+            self.hidpp_seen = true;
+            self.apply_hook_config();
+        }
         let has = self
             .managed_mouse()
             .map(|m| (m.unit_id.clone(), m.host.current));
@@ -1849,6 +1993,8 @@ impl Engine {
                     l.send(Control::Pong { nonce });
                 }
             }
+            Control::LogRequest { id } => self.send_logs(pid, id),
+            Control::LogReply { id, text } => self.on_log_reply(pid, id, text),
             Control::Activity => {
                 if !self.is_active() && self.cfg.general.keep_awake && self.opts.hardware {
                     platform::declare_user_activity();
@@ -2373,6 +2519,11 @@ impl Engine {
         let now = Instant::now();
         if baton_sys::hid::EXTERNAL_INPUT_IS_CHEAP && self.opts.hardware {
             self.set_external_input(baton_sys::hid::external_input());
+            let moving = baton_sys::hid::external_pointer_active_within(60_000);
+            if moving != self.pointer_moving {
+                self.pointer_moving = moving;
+                self.apply_hook_config();
+            }
         }
         // Switch timeouts.
         if let Some(s) = &self.out_switch {
@@ -2641,6 +2792,63 @@ fn baton_net_short(fp: &str) -> String {
         .map(|c| c.iter().collect::<String>())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The last `max` bytes of a file, from the first whole line.
+fn tail(path: &Path, max: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(max);
+    if f.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(max).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    match (start > 0, text.find('\n')) {
+        (true, Some(i)) => text[i + 1..].to_string(),
+        _ => text,
+    }
+}
+
+/// The diagnostics header plus the end of the newest app logs and the
+/// crash log, for another computer to troubleshoot with.
+fn collect_logs(dir: &Path, header: &str) -> String {
+    let mut logs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let name = path.file_name()?.to_str()?;
+            if !(name.starts_with("baton") && name.ends_with(".log")) {
+                return None;
+            }
+            Some((e.metadata().ok()?.modified().ok()?, path))
+        })
+        .collect();
+    logs.sort();
+    let mut out = String::from(header);
+    let mut budget: u64 = 192 * 1024;
+    let mut parts = Vec::new();
+    for (_, path) in logs.iter().rev().take(2) {
+        let text = tail(path, budget);
+        budget = budget.saturating_sub(text.len() as u64);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("log");
+        parts.push(format!("\n== {name} ==\n{text}"));
+    }
+    for p in parts.into_iter().rev() {
+        out.push_str(&p);
+    }
+    let crash = tail(&dir.join("crash.log"), 32 * 1024);
+    if !crash.is_empty() {
+        out.push_str("\n== crash.log ==\n");
+        out.push_str(&crash);
+    }
+    out
 }
 
 fn unix_ms() -> u64 {

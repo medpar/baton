@@ -88,6 +88,20 @@ pub struct ExternalInput {
     pub pointer: bool,
 }
 
+/// An external pointing device moved within the last `ms` milliseconds.
+/// Known on Windows only (from raw input); elsewhere always `false`.
+pub fn external_pointer_active_within(ms: u64) -> bool {
+    #[cfg(windows)]
+    {
+        crate::platform::recent_external_input(ms).1
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ms;
+        false
+    }
+}
+
 /// `external_input` is free to call here (no device enumeration).
 pub const EXTERNAL_INPUT_IS_CHEAP: bool = cfg!(windows);
 

@@ -168,6 +168,29 @@ async fn pair_switch_and_reconnect() {
     let s = wait(&a, "a unchanged", |s| s.peers[0].connected).await;
     assert_eq!(s.peers[0].side, Some(baton_core::Side::Bottom));
 
+    // A fetches B's log over the link (troubleshooting).
+    std::fs::create_dir_all(db.path().join("logs")).unwrap();
+    std::fs::write(
+        db.path().join("logs").join("baton.2026-12-02.log"),
+        "older line\nINFO the line A wants to see\n",
+    )
+    .unwrap();
+    a.send(Command::FetchLogs {
+        target: Target::Peer("PC".into()),
+    });
+    let saved = baton_engine::peer_log_path(da.path(), &idb, "PC");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let text = loop {
+        if let Ok(t) = std::fs::read_to_string(&saved) {
+            break t;
+        }
+        assert!(std::time::Instant::now() < deadline, "log not fetched");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(text.starts_with("== PC — Baton"), "{text}");
+    assert!(text.contains("peer Mac: side Some(Top)"), "{text}");
+    assert!(text.contains("the line A wants to see"), "{text}");
+
     // Unpair from A: B loses the link too.
     a.send(Command::Unpair { id: idb.clone() });
     wait(&a, "a unpaired", |s| s.peers.is_empty()).await;
