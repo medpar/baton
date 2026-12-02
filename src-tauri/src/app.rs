@@ -24,6 +24,8 @@ pub fn run() {
         std::env::consts::OS
     );
 
+    #[cfg(windows)]
+    crate::restart_after_crash();
     let launched_at_login = std::env::args().any(|a| a == "--autostart");
 
     let app = tauri::Builder::default()

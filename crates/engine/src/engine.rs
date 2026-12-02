@@ -197,6 +197,10 @@ pub struct Engine {
     last_activity_sent: Instant,
     last_input_sent: Instant,
     last_slow_tick: Instant,
+    /// Wall clock at the last slow tick (unix ms), to notice sleep.
+    last_slow_wall_ms: u64,
+    /// No network at the last slow tick.
+    net_down: bool,
     hotkeys_suspended_until: Option<Instant>,
     addresses: Vec<String>,
     external_input: baton_sys::hid::ExternalInput,
@@ -336,6 +340,8 @@ impl Engine {
             last_activity_sent: long_ago,
             last_input_sent: long_ago,
             last_slow_tick: long_ago,
+            last_slow_wall_ms: 0,
+            net_down: false,
             hotkeys_suspended_until: None,
             addresses: local_addresses(),
             external_input: baton_sys::hid::ExternalInput::default(),
@@ -1816,7 +1822,16 @@ impl Engine {
                     }
                 }
                 self.apply_hook_config();
-                tracing::info!("connected to {} ({})", self.peer_name(&pid), remote);
+                tracing::info!(
+                    "connected to {} ({}, {})",
+                    self.peer_name(&pid),
+                    remote,
+                    if outbound {
+                        "this computer dialed"
+                    } else {
+                        "it dialed"
+                    }
+                );
             }
             None => {
                 if outbound && pairing_hint.is_some() {
@@ -2630,9 +2645,25 @@ impl Engine {
         // Slow housekeeping.
         if self.last_slow_tick.elapsed() >= Duration::from_secs(2) {
             self.last_slow_tick = now;
+            // A long gap between ticks means this computer slept.
+            let wall = baton_sys::time::now_ms();
+            let woke =
+                self.last_slow_wall_ms != 0 && wall.saturating_sub(self.last_slow_wall_ms) > 20_000;
+            self.last_slow_wall_ms = wall;
             let addrs = local_addresses();
-            if addrs != self.addresses && !addrs.is_empty() {
+            if addrs.is_empty() {
+                self.net_down = true;
+            } else if woke || self.net_down || addrs != self.addresses {
+                if woke {
+                    tracing::info!("woke from sleep; reconnecting");
+                } else {
+                    tracing::info!("network: {}", addrs.join(", "));
+                }
                 self.addresses = addrs;
+                self.net_down = false;
+                // Back on a network: try every computer now instead of
+                // waiting out the retry delay.
+                self.next_dial.clear();
             }
             self.refresh_displays();
             self.refresh_permissions();

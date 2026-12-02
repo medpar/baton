@@ -29,6 +29,22 @@ fn main() {
     app::run();
 }
 
+/// Have Windows start Baton again if it crashes or hangs. Windows does this
+/// only once the app has run for a minute, so a crash at start cannot loop.
+#[cfg(windows)]
+fn restart_after_crash() {
+    use windows_sys::Win32::System::Recovery::{
+        RESTART_NO_PATCH, RESTART_NO_REBOOT, RegisterApplicationRestart,
+    };
+    let args: Vec<u16> = "--autostart".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated string that Windows copies.
+    let hr =
+        unsafe { RegisterApplicationRestart(args.as_ptr(), RESTART_NO_PATCH | RESTART_NO_REBOOT) };
+    if hr != 0 {
+        tracing::warn!("cannot register for restart after a crash: 0x{hr:08X}");
+    }
+}
+
 /// Entry points of the optional Windows helper (see baton_sys::windows::helper).
 #[cfg(windows)]
 fn windows_helper(args: &[String]) -> Option<i32> {
