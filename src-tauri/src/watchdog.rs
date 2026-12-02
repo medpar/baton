@@ -31,12 +31,25 @@ pub fn spawn() {
     }
 }
 
-/// Exit codes that mean the app crashed: Windows exception codes (except
-/// Ctrl+C) and the code of a Rust panic. Quitting (0), Task Manager and the
-/// installer (1) and `Process.Kill` (0xFFFFFFFF) are not crashes.
+/// Exit codes that mean the app crashed. Only these: anything else (a quit,
+/// Task Manager, the installer closing it through Restart Manager, signing
+/// out) must not bring it back, or it could hold its file mid-update.
 fn crashed(code: u32) -> bool {
-    const STATUS_CONTROL_C_EXIT: u32 = 0xC000_013A;
-    code == 101 || ((0xC000_0000..0xFFFF_FFFF).contains(&code) && code != STATUS_CONTROL_C_EXIT)
+    matches!(
+        code,
+        0xC000_0005 // access violation
+            | 0xC000_0006 // in-page error
+            | 0xC000_001D // illegal instruction
+            | 0xC000_0094 // integer divide by zero
+            | 0xC000_00FD // stack overflow
+            | 0xC000_0374 // heap corruption
+            | 0xC000_0409 // stack buffer overrun / fail-fast (Rust abort)
+            | 0xC000_041D // fatal exception in a window callback
+            | 0xC000_0602 // fail-fast exception
+            | 0x8000_0003 // breakpoint
+            | 0xE06D_7363 // unhandled C++ exception (WebView2 and other libraries)
+            | 101 // Rust panic
+    )
 }
 
 /// `baton --watchdog <pid>`: wait for the app and restart it after a crash.
@@ -111,5 +124,7 @@ mod tests {
         assert!(!crashed(1)); // Task Manager, installer
         assert!(!crashed(0xFFFF_FFFF)); // Process.Kill
         assert!(!crashed(0xC000_013A)); // Ctrl+C
+        assert!(!crashed(0x4001_0004)); // terminated by a debugger / tool
+        assert!(!crashed(0xCFFF_FFFF)); // closed while not responding
     }
 }

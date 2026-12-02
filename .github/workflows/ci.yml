@@ -267,3 +267,39 @@ jobs:
           Get-ChildItem "$env:APPDATA\io.github.medpar.baton\logs" -Filter 'baton*.log' | ForEach-Object { Get-Content $_.FullName -Tail 15 }
           if (-not $reply) { throw "the updated app did not start again" }
           Write-Host "running after the update: $reply"
+
+      - name: Update again while it runs (with its crash watchdog)
+        # What the next update finds: the app and its watchdog running. The
+        # installer (run the way the updater runs it) must close both,
+        # replace the file and leave exactly one app running.
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo ${{ github.repository }} --pattern '*x64-setup.exe' --dir latest
+          $setup = Get-ChildItem latest -Filter *.exe | Select-Object -First 1
+          function Procs { @(Get-CimInstance Win32_Process -Filter "Name='baton.exe'") }
+          $before = Procs
+          Write-Host "before: $($before.Count) Baton process(es)"
+          $before | ForEach-Object { Write-Host "  $($_.ProcessId) $($_.CommandLine)" }
+          $installer = Start-Process -FilePath $setup.FullName -ArgumentList '/P','/UPDATE','/R','/ARGS','--autostart' -PassThru
+          if (-not $installer.WaitForExit(300000)) { throw "the installer did not finish" }
+          Write-Host "installer exit code: $($installer.ExitCode)"
+          if ($installer.ExitCode -ne 0) { throw "the installer failed" }
+          Start-Sleep -Seconds 15
+          $after = Procs
+          Write-Host "after: $($after.Count) Baton process(es)"
+          $after | ForEach-Object { Write-Host "  $($_.ProcessId) $($_.CommandLine)" }
+          $apps = @($after | Where-Object { $_.CommandLine -notlike '*--watchdog*' })
+          if ($apps.Count -ne 1) { throw "expected one Baton app after the update, found $($apps.Count)" }
+          if ($before.ProcessId -contains $apps[0].ProcessId) { throw "the old app is still running" }
+          $name = 'baton-' + ($env:USERNAME -replace '[^A-Za-z0-9]', '') + '.sock'
+          $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+          $pipe.Connect(5000)
+          $w = New-Object System.IO.StreamWriter($pipe)
+          $w.AutoFlush = $true
+          $w.WriteLine('"status"')
+          $reply = (New-Object System.IO.StreamReader($pipe)).ReadLine()
+          $pipe.Dispose()
+          if (-not $reply) { throw "the app does not answer after the second update" }
+          Write-Host "running after the second update: $reply"
