@@ -17,7 +17,7 @@ Baton is a small, native, local-first alternative to Logitech Flow, written in R
 |---|---|---|
 | **Mouse** (Logitech Easy-Switch, e.g. MX Anywhere 3) | Baton tells the mouse over **HID++** to hop to the other computer's Easy-Switch channel, exactly like Logitech Flow. The pointer appears where it left the edge. | ~1–2 s Bluetooth reconnect |
 | **Mouse** (network mode, any mouse) | The mouse stays where it is; its movement is forwarded over the LAN. | instant (a few ms) |
-| **Keyboard** (any keyboard, e.g. NuPhy Air65 V3) | Keys are forwarded over the LAN to the computer in use, with optional ⌘↔Ctrl remapping. | instant |
+| **Keyboard** (any keyboard, e.g. NuPhy Air65 V3) | Keys are forwarded over the LAN to the computer in use, with optional ⌘↔Ctrl remapping. A laptop's own keyboard and trackpad keep working on that laptop unless you include them (Settings → Devices). | instant |
 | **Monitor** (DDC/CI, e.g. Dell U2422H) | Baton switches the monitor's input (HDMI / DisplayPort / USB-C) over DDC/CI. Can be turned off, or limited to shortcuts. | monitor dependent (~1–2 s) |
 | **Clipboard** | Text and images you copied travel with you. | instant |
 
@@ -34,6 +34,7 @@ NuPhy Air V3 keyboards run proprietary firmware without a host-switching command
 - **Secure by default**: computers pair with a matching 6-digit code; every connection is mutual TLS 1.3 over QUIC with pinned Ed25519 keys. Nothing leaves your network.
 - **Low latency**: QUIC streams with priorities, a dedicated injection thread, and an optional Wi-Fi keep-awake while forwarding.
 - **Automatic updates** from GitHub Releases on both platforms (signed), installed while you're away from the computer.
+- **One setup for both computers**: the screen arrangement and the monitor and clipboard switches sync between them; change them on either one.
 - Menu-bar/tray menu, a switch HUD, launch at login, per-computer modifier remapping, pointer/scroll speed, and more.
 
 ## Install
@@ -89,7 +90,8 @@ On macOS the binary is `/Applications/Baton.app/Contents/MacOS/baton`; on Window
 - **The monitor did not switch.** Some monitors only accept DDC/CI from the input they are showing; Baton therefore switches from the computer currently on screen and asks the other one if that fails. Make sure DDC/CI is enabled in the monitor's menu.
 - **Keys are not forwarded on macOS.** Grant Accessibility and Input Monitoring; and note that while an app uses *Secure Keyboard Entry* (password fields, some terminals) macOS hides keystrokes from all apps — Baton shows a warning.
 - **The computers don't find each other.** Both must be on the same network; corporate VPNs often block local traffic. Add the other computer by IP address, and allow Baton in the firewall.
-- Logs: Settings → General → Open logs.
+- **Switching back from the other computer does nothing.** Check the arrangement in Settings → Computers on either computer (both show the same layout) and push the pointer toward the side where the other computer sits.
+- Logs: Settings → General → Open logs. If Baton quit unexpectedly, `crash.log` in the same folder says why.
 
 ## Development
 
