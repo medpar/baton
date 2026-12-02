@@ -15,6 +15,8 @@ mod paths;
 mod raycast;
 mod tray;
 mod update;
+#[cfg(windows)]
+mod watchdog;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,22 +29,6 @@ fn main() {
     }
     crash::install();
     app::run();
-}
-
-/// Have Windows start Baton again if it crashes or hangs. Windows does this
-/// only once the app has run for a minute, so a crash at start cannot loop.
-#[cfg(windows)]
-fn restart_after_crash() {
-    use windows_sys::Win32::System::Recovery::{
-        RESTART_NO_PATCH, RESTART_NO_REBOOT, RegisterApplicationRestart,
-    };
-    let args: Vec<u16> = "--autostart".encode_utf16().chain(Some(0)).collect();
-    // SAFETY: a NUL-terminated string that Windows copies.
-    let hr =
-        unsafe { RegisterApplicationRestart(args.as_ptr(), RESTART_NO_PATCH | RESTART_NO_REBOOT) };
-    if hr != 0 {
-        tracing::warn!("cannot register for restart after a crash: 0x{hr:08X}");
-    }
 }
 
 /// Entry points of the optional Windows helper (see baton_sys::windows::helper).
@@ -67,6 +53,7 @@ fn windows_helper(args: &[String]) -> Option<i32> {
             Some(code(helper::install(&app)))
         }
         Some("--uninstall-helper") => Some(code(helper::uninstall())),
+        Some("--watchdog") => Some(watchdog::run(args.get(1).map(String::as_str))),
         _ => None,
     }
 }

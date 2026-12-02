@@ -24,8 +24,6 @@ pub fn run() {
         std::env::consts::OS
     );
 
-    #[cfg(windows)]
-    crate::restart_after_crash();
     let launched_at_login = std::env::args().any(|a| a == "--autostart");
 
     let app = tauri::Builder::default()
@@ -78,6 +76,8 @@ pub fn run() {
             let handle = app.handle().clone();
             tray::init(&handle, &engine.snapshot())?;
             spawn_watchers(&handle, &engine);
+            #[cfg(windows)]
+            crate::watchdog::spawn();
             tauri::async_runtime::spawn(ipc::serve(engine.clone(), handle.clone()));
             tauri::async_runtime::spawn(update::background(handle.clone()));
             let snap = engine.snapshot();
