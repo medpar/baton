@@ -1484,6 +1484,20 @@ impl Engine {
                 self.save_config();
             }
         }
+        if has.is_some() != had.is_some() {
+            // What this computer forwards depends on whether the mouse is
+            // here: once it has hopped away, the laptop's own trackpad
+            // stays local again.
+            tracing::info!(
+                "Easy-Switch mouse {}",
+                if has.is_some() {
+                    "connected here"
+                } else {
+                    "left this computer"
+                }
+            );
+            self.apply_hook_config();
+        }
         let arrived = has.is_some() && had.is_none();
         if !arrived {
             return;
