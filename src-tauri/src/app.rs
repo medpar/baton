@@ -24,18 +24,6 @@ pub fn run() {
         std::env::consts::OS
     );
 
-    let engine = match baton_engine::start(EngineOptions {
-        data_dir: paths::data_dir(),
-        hardware: true,
-        port_override: None,
-    }) {
-        Ok(e) => e,
-        Err(e) => {
-            tracing::error!("cannot start: {e}");
-            eprintln!("Baton cannot start: {e}");
-            std::process::exit(1);
-        }
-    };
     let launched_at_login = std::env::args().any(|a| a == "--autostart");
 
     let app = tauri::Builder::default()
@@ -51,11 +39,6 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
-        .manage(AppState {
-            engine: engine.clone(),
-            update: Mutex::new(UpdateState::default()),
-            autostart: Mutex::new(None),
-        })
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::engine,
@@ -69,6 +52,25 @@ pub fn run() {
             commands::install_helper,
         ])
         .setup(move |app| {
+            // Start the engine only here: the single-instance plugin has run
+            // by now, so a second launch exits before it can open the network
+            // port or connect to the other computer.
+            let engine = match baton_engine::start(EngineOptions {
+                data_dir: paths::data_dir(),
+                hardware: true,
+                port_override: None,
+            }) {
+                Ok(e) => e,
+                Err(e) => {
+                    tracing::error!("cannot start: {e}");
+                    return Err(e.to_string().into());
+                }
+            };
+            app.manage(AppState {
+                engine: engine.clone(),
+                update: Mutex::new(UpdateState::default()),
+                autostart: Mutex::new(None),
+            });
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
@@ -94,7 +96,9 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
-            app.state::<AppState>().engine.send(Command::Shutdown);
+            if let Some(state) = app.try_state::<AppState>() {
+                state.engine.send(Command::Shutdown);
+            }
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
         _ => {}
