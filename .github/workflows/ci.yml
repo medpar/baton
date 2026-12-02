@@ -157,6 +157,52 @@ jobs:
           Stop-Process -Id $sim.Id -Force -ErrorAction SilentlyContinue
           if ($results.Values | Where-Object { $_ -ne 'survived' }) { throw "the app did not survive every phase" }
 
+      - name: Crash recovery (Windows restarts a crashed Baton)
+        # Crash the running app the way a native fault would (a thread that
+        # jumps to address 0) and expect Windows to start it again.
+        shell: pwsh
+        run: |
+          $logs = "$env:APPDATA\io.github.medpar.baton\logs"
+          if (Test-Path "$logs\crash.log") { Remove-Item "$logs\crash.log" }
+          $app = Start-Process -FilePath target\debug\baton.exe -PassThru
+          Start-Sleep -Seconds 70  # Windows restarts only apps that ran for a minute
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Crasher {
+            [DllImport("kernel32.dll", SetLastError = true)]
+            public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+            [DllImport("kernel32.dll", SetLastError = true)]
+            public static extern IntPtr CreateRemoteThread(IntPtr process, IntPtr attributes, UIntPtr stack, IntPtr start, IntPtr parameter, uint flags, IntPtr id);
+          }
+          "@
+          $h = [Crasher]::OpenProcess(0x1FFFFF, $false, $app.Id)
+          $t = [Crasher]::CreateRemoteThread($h, [IntPtr]::Zero, [UIntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, 0, [IntPtr]::Zero)
+          Write-Host "faulting thread: $t"
+          $app.WaitForExit(30000) | Out-Null
+          if (-not $app.HasExited) { throw "the app did not crash" }
+          Write-Host ("crashed: exit code 0x{0:X8}" -f $app.ExitCode)
+          $new = $null
+          $deadline = (Get-Date).AddSeconds(90)
+          do {
+            Start-Sleep -Seconds 3
+            $new = Get-Process -Name baton -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $app.Id } | Select-Object -First 1
+          } until ($new -or (Get-Date) -gt $deadline)
+          Write-Host "===== crash.log ====="
+          Get-Content "$logs\crash.log" -ErrorAction SilentlyContinue
+          Write-Host "===== Windows error reports ====="
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error','Windows Error Reporting' } |
+            Select-Object -First 4 | ForEach-Object { $_.TimeCreated; $_.Message }
+          if (-not $new) { throw "Windows did not restart Baton after the crash" }
+          $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($new.Id)").CommandLine
+          Write-Host "restarted as PID $($new.Id): $cmd"
+          Start-Sleep -Seconds 10
+          target\debug\baton.exe status
+          if ($LASTEXITCODE -ne 0) { throw "the restarted app does not answer" }
+          if (-not (Select-String -Path "$logs\crash.log" -Pattern "crashed: exception 0xC0000005" -Quiet)) { throw "the crash was not logged" }
+          Stop-Process -Id $new.Id -Force
+
   update-windows:
     # The path a Windows user takes: install an old release (0.1.1, what the
     # author's PC runs), let it update itself to the latest published release
