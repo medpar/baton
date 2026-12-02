@@ -156,3 +156,42 @@ jobs:
             Select-Object -First 3 | ForEach-Object { $_.TimeCreated; $_.Message }
           Stop-Process -Id $sim.Id -Force -ErrorAction SilentlyContinue
           if ($results.Values | Where-Object { $_ -ne 'survived' }) { throw "the app did not survive every phase" }
+
+  update-windows:
+    # The path a Windows user takes: install an old release (0.1.1, what the
+    # author's PC runs), let it update itself to the latest published release
+    # through its updater, and check that it restarted on the new version.
+    name: Update (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Install Baton 0.1.1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.1 --repo ${{ github.repository }} --pattern '*x64-setup.exe' --dir old
+          $setup = Get-ChildItem old -Filter *.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $exe = "$env:LOCALAPPDATA\Baton\baton.exe"
+          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
+          Write-Host "installed: $((Get-Item $exe).VersionInfo.FileVersion)"
+      - name: Update itself to the latest release
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Baton\baton.exe"
+          $latest = (Invoke-RestMethod "https://github.com/${{ github.repository }}/releases/latest/download/latest.json").version
+          Write-Host "latest release: $latest"
+          Start-Process -FilePath $exe -ArgumentList '--autostart'
+          Start-Sleep -Seconds 20
+          & $exe update
+          $deadline = (Get-Date).AddMinutes(4)
+          do {
+            Start-Sleep -Seconds 5
+            $v = (Get-Item $exe).VersionInfo.FileVersion
+          } until ($v.StartsWith("$latest") -or (Get-Date) -gt $deadline)
+          Write-Host "installed after update: $v"
+          if (-not $v.StartsWith("$latest")) { throw "did not update to $latest" }
+          Start-Sleep -Seconds 15
+          & $exe status
+          if ($LASTEXITCODE -ne 0) { throw "the updated app did not restart" }
+          Get-ChildItem "$env:APPDATA\io.github.medpar.baton\logs" -Filter 'baton*.log' | ForEach-Object { Get-Content $_.FullName -Tail 15 }
