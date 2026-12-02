@@ -82,10 +82,12 @@ jobs:
         # clipboard) paired with a simulated Mac, switched back and forth,
         # then left in use: it must stay up and write no crash log.
         shell: pwsh
+        env:
+          RUST_BACKTRACE: "1"
         run: |
+          $logs = "$env:APPDATA\io.github.medpar.baton\logs"
           $sim = Start-Process -FilePath target\debug\examples\peer_sim.exe -ArgumentList '47900','Mac' -PassThru -RedirectStandardOutput sim.log -RedirectStandardError sim.err
-          $app = Start-Process -FilePath target\debug\baton.exe -PassThru
-          Start-Sleep -Seconds 15
+          $app = Start-Process -FilePath target\debug\baton.exe -PassThru -RedirectStandardOutput app.out -RedirectStandardError app.err
           function Ipc([string]$json) {
             $name = 'baton-' + ($env:USERNAME -replace '[^A-Za-z0-9]', '') + '.sock'
             $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
@@ -98,29 +100,45 @@ jobs:
             $p.Dispose()
             return $line
           }
-          Ipc '{"command":{"cmd":"pair","address":"127.0.0.1:47900"}}'
-          Start-Sleep -Seconds 3
-          Ipc '{"command":{"cmd":"pair_respond","accept":true}}'
-          Start-Sleep -Seconds 4
-          target\debug\baton.exe status
-          for ($i = 1; $i -le 5; $i++) {
-            target\debug\baton.exe switch Mac
+          function Status { (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json }
+          try {
+            Start-Sleep -Seconds 15
+            Ipc '{"command":{"cmd":"pair","address":"127.0.0.1:47900"}}'
             Start-Sleep -Seconds 3
-            $st = (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json
-            if ($st.active -ne 'Mac' -or $st.is_active) { throw "round ${i}: still not using the Mac ($($st.message))" }
-            target\debug\baton.exe switch this
-            Start-Sleep -Seconds 3
-            $st = (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json
-            if (-not $st.is_active) { throw "round ${i}: did not come back ($($st.message))" }
-            Write-Host "round ${i}: Windows -> Mac -> Windows OK"
+            Ipc '{"command":{"cmd":"pair_respond","accept":true}}'
+            Start-Sleep -Seconds 4
+            target\debug\baton.exe status
+            for ($i = 1; $i -le 5; $i++) {
+              target\debug\baton.exe switch Mac
+              Start-Sleep -Seconds 3
+              if ($app.HasExited) { throw "round ${i}: Baton quit after switching to the Mac (exit code $($app.ExitCode))" }
+              $st = Status
+              if ($st.active -ne 'Mac' -or $st.is_active) { throw "round ${i}: still not using the Mac ($($st.message))" }
+              target\debug\baton.exe switch this
+              Start-Sleep -Seconds 3
+              if ($app.HasExited) { throw "round ${i}: Baton quit after switching back (exit code $($app.ExitCode))" }
+              $st = Status
+              if (-not $st.is_active) { throw "round ${i}: did not come back ($($st.message))" }
+              Write-Host "round ${i}: Windows -> Mac -> Windows OK"
+            }
+            Start-Sleep -Seconds 20
+            if ($app.HasExited) { throw "Baton quit while in use (exit code $($app.ExitCode))" }
+            if (Test-Path "$logs\crash.log") { throw "crash.log was written" }
+            target\debug\baton.exe status
+            if ($LASTEXITCODE -ne 0) { throw "baton status failed after the soak" }
+          } finally {
+            Write-Host "===== app log ====="
+            Get-ChildItem $logs -Filter 'baton*.log' | ForEach-Object { Get-Content $_.FullName -Tail 80 }
+            Write-Host "===== crash.log ====="
+            if (Test-Path "$logs\crash.log") { Get-Content "$logs\crash.log" }
+            Write-Host "===== app stderr ====="
+            if (Test-Path app.err) { Get-Content app.err -Tail 60 }
+            Write-Host "===== Windows error reports ====="
+            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in 'Application Error','Windows Error Reporting','.NET Runtime' } |
+              Select-Object -First 4 | ForEach-Object { $_.TimeCreated; $_.Message }
+            Write-Host "===== simulated Mac ====="
+            if (Test-Path sim.log) { Get-Content sim.log -Tail 25 }
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $sim.Id -Force -ErrorAction SilentlyContinue
           }
-          Start-Sleep -Seconds 20
-          $logs = "$env:APPDATA\io.github.medpar.baton\logs"
-          Get-Content (Get-ChildItem $logs -Filter 'baton*.log' | Select-Object -First 1).FullName -Tail 60
-          Get-Content sim.log -Tail 20
-          if ($app.HasExited) { throw "Baton exited by itself (code $($app.ExitCode))" }
-          if (Test-Path "$logs\crash.log") { Get-Content "$logs\crash.log"; throw "crash.log was written" }
-          target\debug\baton.exe status
-          if ($LASTEXITCODE -ne 0) { throw "baton status failed after the soak" }
-          Stop-Process -Id $app.Id -Force
-          Stop-Process -Id $sim.Id -Force
