@@ -80,6 +80,8 @@ baton lock                   # toggle; lock on / lock off
 baton pause                  # toggle; pause on / resume
 baton take-back
 baton status --json
+baton logs "HP EliteBook"    # fetch another computer's recent log
+baton quit
 ```
 
 On macOS the binary is `/Applications/Baton.app/Contents/MacOS/baton`; on Windows `%LOCALAPPDATA%\Baton\baton.exe`.
@@ -91,7 +93,7 @@ On macOS the binary is `/Applications/Baton.app/Contents/MacOS/baton`; on Window
 - **Keys are not forwarded on macOS.** Grant Accessibility and Input Monitoring; and note that while an app uses *Secure Keyboard Entry* (password fields, some terminals) macOS hides keystrokes from all apps — Baton shows a warning.
 - **The computers don't find each other.** Both must be on the same network; corporate VPNs often block local traffic. Add the other computer by IP address, and allow Baton in the firewall.
 - **Switching back from the other computer does nothing.** Check the arrangement in Settings → Computers on either computer (both show the same layout) and push the pointer toward the side where the other computer sits.
-- Logs: Settings → General → Open logs. If Baton quit unexpectedly, `crash.log` in the same folder says why.
+- Logs: Settings → General → Open logs. If Baton quit unexpectedly, `crash.log` in the same folder says why. On Windows Baton starts itself again after a crash (a small watchdog process, `baton --watchdog`, waits for it).
 
 ## Development
 
