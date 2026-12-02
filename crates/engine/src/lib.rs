@@ -121,6 +121,11 @@ pub enum Command {
     SuspendHotkeys {
         suspend: bool,
     },
+    /// Troubleshooting: copy another computer's recent log next to this
+    /// computer's logs (see [`peer_log_path`]).
+    FetchLogs {
+        target: Target,
+    },
     Shutdown,
 }
 
@@ -361,6 +366,23 @@ mod tests {
 }
 
 /// Load the configuration stored in `data_dir` (defaults when missing).
+/// Where the log fetched from another computer is saved.
+pub fn peer_log_path(
+    data_dir: &std::path::Path,
+    peer_id: &str,
+    peer_name: &str,
+) -> std::path::PathBuf {
+    let mut name: String = peer_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect();
+    if name.is_empty() {
+        name = peer_id.chars().take(8).collect();
+    }
+    data_dir.join("logs").join(format!("from-{name}.log"))
+}
+
 pub fn load_config(data_dir: &std::path::Path) -> Config {
     engine::load_config(&data_dir.join("config.toml"))
 }

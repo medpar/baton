@@ -262,6 +262,7 @@ export type Command =
   | { cmd: "request_permissions" }
   | { cmd: "open_permission_settings"; kind: PermissionKind }
   | { cmd: "suspend_hotkeys"; suspend: boolean }
+  | { cmd: "fetch_logs"; target: Target }
   | { cmd: "shutdown" };
 
 export interface HelperInfo {

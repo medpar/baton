@@ -431,6 +431,9 @@ class MockBackend {
       case "refresh_devices":
         this.battery = Math.max(5, this.battery - 1);
         break;
+      case "fetch_logs":
+        this.notice({ kind: "info", message: "Saved HP EliteBook's log next to this computer's logs (mock)" });
+        break;
       case "request_permissions":
         this.permissionsOk = true;
         this.notice({ kind: "info", message: "Permissions granted (mock)" });

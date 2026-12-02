@@ -26,7 +26,10 @@ fn main() {
     }
     println!("== Input ==");
     println!("  lid closed: {}", baton_sys::platform::lid_closed());
-    println!("  external devices in use: {:?}", baton_sys::hid::external_input());
+    println!(
+        "  external devices in use: {:?}",
+        baton_sys::hid::external_input()
+    );
     println!("== Displays ==");
     for d in baton_sys::platform::displays() {
         println!("  {:?}", d);

@@ -197,6 +197,15 @@ pub enum Control {
         side: Option<Side>,
         stamp: u64,
     },
+    /// Troubleshooting: ask for the end of the other computer's log.
+    LogRequest {
+        id: u64,
+    },
+    /// A summary of the sender's state and the end of its log files.
+    LogReply {
+        id: u64,
+        text: String,
+    },
 }
 
 /// Forwarded input, in the order it happened.

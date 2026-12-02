@@ -189,6 +189,9 @@ fn commands() -> Vec<Command> {
             kind: "accessibility".into(),
         },
         Command::SuspendHotkeys { suspend: true },
+        Command::FetchLogs {
+            target: Target::Peer("HP EliteBook".into()),
+        },
         Command::Shutdown,
     ]
 }
