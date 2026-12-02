@@ -1,17 +1,27 @@
 <script lang="ts">
-  // An arrow crossing a screen edge: the pointer moving to the next computer.
+  // The relay baton crossing the seam between two computers.
   let { size = 26 }: { size?: number } = $props();
 </script>
 
-<svg width={size} height={size} viewBox="0 0 28 28" aria-hidden="true">
+<svg width={size} height={size} viewBox="100 100 824 824" aria-hidden="true">
   <defs>
-    <linearGradient id="baton-logo-g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#4593ff" />
-      <stop offset="1" stop-color="#0a57e0" />
+    <clipPath id="baton-logo-clip"><rect x="100" y="100" width="824" height="824" rx="186" /></clipPath>
+    <linearGradient id="baton-logo-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D2452" />
+      <stop offset="1" stop-color="#121736" />
+    </linearGradient>
+    <linearGradient id="baton-logo-right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A4BB0" />
+      <stop offset="1" stop-color="#26317A" />
+    </linearGradient>
+    <linearGradient id="baton-logo-baton" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFA21F" />
+      <stop offset="1" stop-color="#FF3D6E" />
     </linearGradient>
   </defs>
-  <rect width="28" height="28" rx="7" fill="url(#baton-logo-g)" />
-  <rect x="15.4" y="5.5" width="2" height="17" rx="1" fill="#fff" opacity="0.42" />
-  <path d="M6.5 14h14.2" stroke="#fff" stroke-width="2.6" stroke-linecap="round" />
-  <path d="M16.6 9.6 21 14l-4.4 4.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <g clip-path="url(#baton-logo-clip)">
+    <rect x="100" y="100" width="412" height="824" fill="url(#baton-logo-left)" />
+    <rect x="512" y="100" width="412" height="824" fill="url(#baton-logo-right)" />
+  </g>
+  <rect x="202" y="428" width="620" height="168" rx="84" transform="rotate(-34 512 512)" fill="url(#baton-logo-baton)" />
 </svg>

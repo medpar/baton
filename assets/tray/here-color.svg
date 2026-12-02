@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1D2452"/><stop offset="1" stop-color="#121736"/></linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A4BB0"/><stop offset="1" stop-color="#26317A"/></linearGradient>
+    <linearGradient id="baton" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFA21F"/><stop offset="1" stop-color="#FF3D6E"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-30%" width="140%" height="160%"><feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#05061A" flood-opacity="0.45"/></filter>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect x="100" y="100" width="412" height="824" fill="url(#left)"/>
+    <rect x="512" y="100" width="412" height="824" fill="url(#right)"/>
+  </g>
+  <rect x="277" y="428" width="470" height="168" rx="84" transform="translate(-150 0) rotate(-34 512 512)" fill="url(#baton)" filter="url(#shadow)"/>
+</svg>
