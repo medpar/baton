@@ -216,13 +216,19 @@ pub fn refresh(app: &AppHandle, s: &Snapshot) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    if let Ok(menu) = build_menu(app, s, &update) {
-        let _ = tray.set_menu(Some(menu));
+    if !crate::diag::off("menu") {
+        if let Ok(menu) = build_menu(app, s, &update) {
+            let _ = tray.set_menu(Some(menu));
+        }
     }
-    if let Some(i) = icon(icon_state(s)) {
-        let _ = tray.set_icon_templated(Some(i));
+    if !crate::diag::off("icon") {
+        if let Some(i) = icon(icon_state(s)) {
+            let _ = tray.set_icon_templated(Some(i));
+        }
     }
-    let _ = tray.set_tooltip(Some(status_line(s)));
+    if !crate::diag::off("tooltip") {
+        let _ = tray.set_tooltip(Some(status_line(s)));
+    }
 }
 
 /// Force a menu rebuild (e.g. when an update becomes available).

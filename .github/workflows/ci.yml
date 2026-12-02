@@ -79,15 +79,15 @@ jobs:
           Stop-Process -Id $app.Id -Force
       - name: App switching soak test (real app + simulated Mac)
         # The real app (tray, switch pop-up, monitor and mouse probes,
-        # clipboard) paired with a simulated Mac, switched back and forth,
-        # then left in use: it must stay up and write no crash log.
+        # clipboard) paired with a simulated Mac and switched back and forth;
+        # it must stay up and write no crash log. Each BATON_DIAG phase turns
+        # off one native UI update, to pin down a crash.
         shell: pwsh
         env:
           RUST_BACKTRACE: "1"
         run: |
           $logs = "$env:APPDATA\io.github.medpar.baton\logs"
           $sim = Start-Process -FilePath target\debug\examples\peer_sim.exe -ArgumentList '47900','Mac' -PassThru -RedirectStandardOutput sim.log -RedirectStandardError sim.err
-          $app = Start-Process -FilePath target\debug\baton.exe -PassThru -RedirectStandardOutput app.out -RedirectStandardError app.err
           function Ipc([string]$json) {
             $name = 'baton-' + ($env:USERNAME -replace '[^A-Za-z0-9]', '') + '.sock'
             $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
@@ -101,44 +101,58 @@ jobs:
             return $line
           }
           function Status { (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json }
-          try {
-            Start-Sleep -Seconds 15
-            Ipc '{"command":{"cmd":"pair","address":"127.0.0.1:47900"}}'
-            Start-Sleep -Seconds 3
-            Ipc '{"command":{"cmd":"pair_respond","accept":true}}'
-            Start-Sleep -Seconds 4
-            target\debug\baton.exe status
-            for ($i = 1; $i -le 5; $i++) {
-              target\debug\baton.exe switch Mac
-              Start-Sleep -Seconds 3
-              if ($app.HasExited) { throw "round ${i}: Baton quit after switching to the Mac (exit code $($app.ExitCode))" }
-              $st = Status
-              if ($st.active -ne 'Mac' -or $st.is_active) { throw "round ${i}: still not using the Mac ($($st.message))" }
-              target\debug\baton.exe switch this
-              Start-Sleep -Seconds 3
-              if ($app.HasExited) { throw "round ${i}: Baton quit after switching back (exit code $($app.ExitCode))" }
-              $st = Status
-              if (-not $st.is_active) { throw "round ${i}: did not come back ($($st.message))" }
-              Write-Host "round ${i}: Windows -> Mac -> Windows OK"
+          $results = [ordered]@{}
+          $paired = $false
+          foreach ($diag in @('', 'nohud', 'noicon', 'nomenu', 'nohud,noicon,nomenu,notooltip')) {
+            $label = if ($diag) { $diag } else { 'everything on' }
+            if (Test-Path "$logs\crash.log") { Remove-Item "$logs\crash.log" }
+            $env:BATON_DIAG = $diag
+            $app = Start-Process -FilePath target\debug\baton.exe -PassThru
+            $outcome = 'survived'
+            try {
+              Start-Sleep -Seconds 12
+              if (-not $paired) {
+                Ipc '{"command":{"cmd":"pair","address":"127.0.0.1:47900"}}' | Out-Null
+                Start-Sleep -Seconds 3
+                Ipc '{"command":{"cmd":"pair_respond","accept":true}}' | Out-Null
+                Start-Sleep -Seconds 4
+                $paired = $true
+              }
+              for ($i = 1; $i -le 3; $i++) {
+                target\debug\baton.exe switch Mac | Out-Null
+                Start-Sleep -Seconds 3
+                if ($app.HasExited) { $outcome = "CRASHED switching to the Mac (round $i)"; break }
+                $st = Status
+                if ($st.active -ne 'Mac' -or $st.is_active) { $outcome = "did not switch to the Mac (round $i): $($st.message)"; break }
+                target\debug\baton.exe pause on | Out-Null
+                Start-Sleep -Seconds 2
+                target\debug\baton.exe resume | Out-Null
+                target\debug\baton.exe switch this | Out-Null
+                Start-Sleep -Seconds 3
+                if ($app.HasExited) { $outcome = "CRASHED switching back (round $i)"; break }
+                $st = Status
+                if (-not $st.is_active) { $outcome = "did not come back (round $i): $($st.message)"; break }
+              }
+              if ($outcome -eq 'survived') {
+                Start-Sleep -Seconds 10
+                if ($app.HasExited) { $outcome = 'CRASHED while idle' }
+              }
+            } catch {
+              $outcome = "error: $_"
             }
-            Start-Sleep -Seconds 20
-            if ($app.HasExited) { throw "Baton quit while in use (exit code $($app.ExitCode))" }
-            if (Test-Path "$logs\crash.log") { throw "crash.log was written" }
-            target\debug\baton.exe status
-            if ($LASTEXITCODE -ne 0) { throw "baton status failed after the soak" }
-          } finally {
-            Write-Host "===== app log ====="
-            Get-ChildItem $logs -Filter 'baton*.log' | ForEach-Object { Get-Content $_.FullName -Tail 80 }
-            Write-Host "===== crash.log ====="
-            if (Test-Path "$logs\crash.log") { Get-Content "$logs\crash.log" }
-            Write-Host "===== app stderr ====="
-            if (Test-Path app.err) { Get-Content app.err -Tail 60 }
-            Write-Host "===== Windows error reports ====="
-            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue |
-              Where-Object { $_.ProviderName -in 'Application Error','Windows Error Reporting','.NET Runtime' } |
-              Select-Object -First 4 | ForEach-Object { $_.TimeCreated; $_.Message }
-            Write-Host "===== simulated Mac ====="
-            if (Test-Path sim.log) { Get-Content sim.log -Tail 25 }
+            if (Test-Path "$logs\crash.log") { $outcome += ' | ' + ((Get-Content "$logs\crash.log") -join ' ') }
+            $results[$label] = $outcome
+            Write-Host "[$label] $outcome"
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
-            Stop-Process -Id $sim.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
           }
+          Write-Host "===== summary ====="
+          $results.GetEnumerator() | ForEach-Object { Write-Host ("{0,-34} {1}" -f $_.Key, $_.Value) }
+          Write-Host "===== app log ====="
+          Get-ChildItem $logs -Filter 'baton*.log' | ForEach-Object { Get-Content $_.FullName -Tail 60 }
+          Write-Host "===== Windows error reports ====="
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error','Windows Error Reporting' } |
+            Select-Object -First 3 | ForEach-Object { $_.TimeCreated; $_.Message }
+          Stop-Process -Id $sim.Id -Force -ErrorAction SilentlyContinue
+          if ($results.Values | Where-Object { $_ -ne 'survived' }) { throw "the app did not survive every phase" }
