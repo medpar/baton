@@ -23,7 +23,7 @@ fn config() -> Config {
     c.general.name = "MacBook Pro".into();
     c.switching.trigger = Trigger::Modifier;
     c.mouse.mode = MouseMode::EasySwitch;
-    c.mouse.device = Some("31481E3F".into());
+    c.mouse.device = Some("A1B2C3D4".into());
     c.mouse.this_channel = Some(0);
     c.monitor.switch_on = MonitorSwitchOn::ShortcutsOnly;
     c.monitor.monitor = Some("DELL U2422H".into());
@@ -99,7 +99,7 @@ fn snapshot() -> Snapshot {
             paired: false,
         }],
         mice: vec![MouseView {
-            unit_id: "31481E3F".into(),
+            unit_id: "A1B2C3D4".into(),
             name: "MX Anywhere 3".into(),
             channel: 0,
             channels: 3,

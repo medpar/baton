@@ -81,7 +81,7 @@ export const snapshot: Snapshot = {
       "switch_on": "shortcuts_only"
     },
     "mouse": {
-      "device": "31481E3F",
+      "device": "A1B2C3D4",
       "follow_manual_switch": true,
       "mode": "easy_switch",
       "network_fallback": true,
@@ -157,7 +157,7 @@ export const snapshot: Snapshot = {
       "channels": 3,
       "managed": true,
       "name": "MX Anywhere 3",
-      "unit_id": "31481E3F"
+      "unit_id": "A1B2C3D4"
     }
   ],
   "monitor": {
@@ -351,7 +351,7 @@ export const commands: Command[] = [
         "switch_on": "shortcuts_only"
       },
       "mouse": {
-        "device": "31481E3F",
+        "device": "A1B2C3D4",
         "follow_manual_switch": true,
         "mode": "easy_switch",
         "network_fallback": true,
