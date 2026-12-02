@@ -192,6 +192,8 @@ pub struct Engine {
     hotkeys_suspended_until: Option<Instant>,
     addresses: Vec<String>,
     external_input: baton_sys::hid::ExternalInput,
+    /// When an external keyboard / pointer was last seen.
+    external_seen: (Option<Instant>, Option<Instant>),
     last_external_check: Instant,
     dirty: bool,
 }
@@ -324,6 +326,7 @@ impl Engine {
             hotkeys_suspended_until: None,
             addresses: local_addresses(),
             external_input: baton_sys::hid::ExternalInput::default(),
+            external_seen: (None, None),
             last_external_check: long_ago,
             dirty: true,
         };
@@ -2338,7 +2341,23 @@ impl Engine {
         }
     }
 
-    fn set_external_input(&mut self, ext: baton_sys::hid::ExternalInput) {
+    fn set_external_input(&mut self, seen: baton_sys::hid::ExternalInput) {
+        // A Bluetooth keyboard that dozes off disconnects until its next key
+        // press; keep counting it for a while so the keys that wake it up
+        // still go to the computer in use.
+        const GRACE: Duration = Duration::from_secs(30 * 60);
+        let now = Instant::now();
+        if seen.keyboard {
+            self.external_seen.0 = Some(now);
+        }
+        if seen.pointer {
+            self.external_seen.1 = Some(now);
+        }
+        let recent = |t: Option<Instant>| t.is_some_and(|t| now.duration_since(t) < GRACE);
+        let ext = baton_sys::hid::ExternalInput {
+            keyboard: recent(self.external_seen.0),
+            pointer: recent(self.external_seen.1),
+        };
         if ext != self.external_input {
             tracing::info!(
                 "external input devices in use: keyboard={} pointer={}",

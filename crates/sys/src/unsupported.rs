@@ -67,6 +67,9 @@ pub fn secure_input_active() -> bool {
 pub fn computer_name() -> String {
     "Computer".into()
 }
+pub fn lid_closed() -> bool {
+    false
+}
 pub fn idle_seconds() -> f64 {
     0.0
 }
