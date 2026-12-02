@@ -55,7 +55,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: cargo build -p baton-app -p baton-sys --examples --bins --locked
+      - run: cargo build -p baton-app -p baton-sys -p baton-engine --examples --bins --locked
       - name: Input hook self-test
         run: cargo run -p baton-sys --example hook_selftest --locked
       - name: End to end (real Windows engine + simulated Mac)
@@ -77,3 +77,50 @@ jobs:
           Get-Content $log.FullName
           if (-not (Select-String -Path $log.FullName -Pattern "input hook running" -Quiet)) { throw "input hook did not start" }
           Stop-Process -Id $app.Id -Force
+      - name: App switching soak test (real app + simulated Mac)
+        # The real app (tray, switch pop-up, monitor and mouse probes,
+        # clipboard) paired with a simulated Mac, switched back and forth,
+        # then left in use: it must stay up and write no crash log.
+        shell: pwsh
+        run: |
+          $sim = Start-Process -FilePath target\debug\examples\peer_sim.exe -ArgumentList '47900','Mac' -PassThru -RedirectStandardOutput sim.log -RedirectStandardError sim.err
+          $app = Start-Process -FilePath target\debug\baton.exe -PassThru
+          Start-Sleep -Seconds 15
+          function Ipc([string]$json) {
+            $name = 'baton-' + ($env:USERNAME -replace '[^A-Za-z0-9]', '') + '.sock'
+            $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+            $p.Connect(5000)
+            $w = New-Object System.IO.StreamWriter($p)
+            $w.AutoFlush = $true
+            $r = New-Object System.IO.StreamReader($p)
+            $w.WriteLine($json)
+            $line = $r.ReadLine()
+            $p.Dispose()
+            return $line
+          }
+          Ipc '{"command":{"cmd":"pair","address":"127.0.0.1:47900"}}'
+          Start-Sleep -Seconds 3
+          Ipc '{"command":{"cmd":"pair_respond","accept":true}}'
+          Start-Sleep -Seconds 4
+          target\debug\baton.exe status
+          for ($i = 1; $i -le 5; $i++) {
+            target\debug\baton.exe switch Mac
+            Start-Sleep -Seconds 3
+            $st = (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json
+            if ($st.active -ne 'Mac' -or $st.is_active) { throw "round ${i}: still not using the Mac ($($st.message))" }
+            target\debug\baton.exe switch this
+            Start-Sleep -Seconds 3
+            $st = (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json
+            if (-not $st.is_active) { throw "round ${i}: did not come back ($($st.message))" }
+            Write-Host "round ${i}: Windows -> Mac -> Windows OK"
+          }
+          Start-Sleep -Seconds 20
+          $logs = "$env:APPDATA\io.github.medpar.baton\logs"
+          Get-Content (Get-ChildItem $logs -Filter 'baton*.log' | Select-Object -First 1).FullName -Tail 60
+          Get-Content sim.log -Tail 20
+          if ($app.HasExited) { throw "Baton exited by itself (code $($app.ExitCode))" }
+          if (Test-Path "$logs\crash.log") { Get-Content "$logs\crash.log"; throw "crash.log was written" }
+          target\debug\baton.exe status
+          if ($LASTEXITCODE -ne 0) { throw "baton status failed after the soak" }
+          Stop-Process -Id $app.Id -Force
+          Stop-Process -Id $sim.Id -Force
