@@ -168,6 +168,8 @@ pub struct Engine {
     next_switch_id: u64,
     /// Log requests sent to other computers, awaiting their reply.
     pending_logs: HashSet<u64>,
+    /// Modifiers physically held on this keyboard while forwarding.
+    forwarded_mods: baton_core::keys::ModState,
     /// An Easy-Switch mouse has answered over HID++ on this computer.
     hidpp_seen: bool,
     /// An external pointing device moved here in the last minute (Windows).
@@ -280,7 +282,8 @@ impl Engine {
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let (task_tx, task_rx) = mpsc::unbounded_channel();
         let speeds = Speeds::new(cfg.mouse.pointer_speed, cfg.mouse.scroll_speed);
-        let inject_tx = injector::spawn(opts.hardware, speeds.clone());
+        let shared = HookShared::new();
+        let inject_tx = injector::spawn(opts.hardware, speeds.clone(), shared.clone());
         let me = id.device_id.clone();
         let long_ago = Instant::now() - Duration::from_secs(3600);
         let engine = Engine {
@@ -290,7 +293,7 @@ impl Engine {
             id,
             net,
             discovery,
-            shared: HookShared::new(),
+            shared,
             hook: None,
             hook_tx,
             hook_error: None,
@@ -311,6 +314,7 @@ impl Engine {
             in_switch: None,
             next_switch_id: 1,
             pending_logs: HashSet::new(),
+            forwarded_mods: Default::default(),
             hidpp_seen: false,
             pointer_moving: false,
             mice: Vec::new(),
@@ -640,6 +644,8 @@ impl Engine {
             return;
         }
         let prev = std::mem::replace(&mut self.active, id);
+        self.forwarded_mods = Default::default();
+        self.shared.set_remote_mods(baton_core::keys::Mods::NONE);
         if prev != self.id.device_id {
             if let Some(l) = self.peer_link(&prev) {
                 l.send_input(Input::ReleaseAll);
@@ -1552,15 +1558,27 @@ impl Engine {
                     .peer(&active)
                     .map(|p| p.key_remap.clone())
                     .unwrap_or_default();
+                let mut held = None;
                 let input = match input {
-                    Input::Key { key, down } => Input::Key {
-                        key: remap.apply(key),
-                        down,
-                    },
+                    Input::Key { key, down } => {
+                        let before = self.forwarded_mods.mods();
+                        self.forwarded_mods.update(key, down);
+                        let now = self.forwarded_mods.mods();
+                        if now != before {
+                            held = Some(now);
+                        }
+                        Input::Key {
+                            key: remap.apply(key),
+                            down,
+                        }
+                    }
                     other => other,
                 };
                 if let Some(l) = self.peer_link(&active) {
                     l.send_input(input);
+                    if let Some(m) = held {
+                        l.send_input(Input::HeldMods(m));
+                    }
                     self.last_input_sent = Instant::now();
                 }
             }
@@ -1912,6 +1930,7 @@ impl Engine {
             if self.peer_links.get(&pid) == Some(&lid) {
                 self.peer_links.remove(&pid);
                 self.last_status.remove(&pid);
+                self.shared.set_remote_mods(baton_core::keys::Mods::NONE);
                 tracing::info!("disconnected from {}: {reason}", self.peer_name(&pid));
                 if self.active == pid {
                     let me = self.id.device_id.clone();

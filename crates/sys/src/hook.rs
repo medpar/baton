@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use arc_swap::ArcSwap;
 use baton_core::edge::{Crossing, EdgeDetector, EdgeParams, EdgeSample};
@@ -54,6 +54,8 @@ pub struct HookShared {
     generation: AtomicU64,
     disarm: AtomicU64,
     last_local_input_ms: AtomicU64,
+    /// Modifiers held on the other computer's keyboard while it types here.
+    remote_mods: AtomicU8,
 }
 
 impl HookShared {
@@ -66,7 +68,16 @@ impl HookShared {
             generation: AtomicU64::new(1),
             disarm: AtomicU64::new(0),
             last_local_input_ms: AtomicU64::new(0),
+            remote_mods: AtomicU8::new(0),
         })
+    }
+
+    pub fn set_remote_mods(&self, m: Mods) {
+        self.remote_mods.store(m.0, Ordering::Release);
+    }
+
+    pub fn remote_mods(&self) -> Mods {
+        Mods(self.remote_mods.load(Ordering::Acquire))
     }
 
     pub fn set_config(&self, cfg: HookConfig) {
@@ -264,7 +275,7 @@ impl HookCore {
         }
         if self.shared.edges_enabled.load(Ordering::Acquire) {
             let held = match self.require_modifier {
-                Some(m) => self.mods.mods().contains(m),
+                Some(m) => self.mods.mods().contains(m) || self.shared.remote_mods().contains(m),
                 None => true,
             };
             let buttons_down = self.buttons != 0;
@@ -463,6 +474,45 @@ mod tests {
         core.on_mouse_move(Point::new(1919.0, 500.0), (5.0, 0.0), false);
         let ev = drain(&mut rx);
         assert!(matches!(ev.as_slice(), [HookEvent::Edge(c)] if c.side == Side::Right));
+    }
+
+    #[test]
+    fn modifier_gate_counts_the_other_keyboards_physical_modifier() {
+        // The keyboard is on the Mac, which swaps Ctrl and ⌘ for Windows:
+        // holding Ctrl arrives here as the Windows key. The physical Ctrl is
+        // reported separately and opens the gate.
+        let (mut core, mut rx, shared) = setup();
+        let layout = Layout::new(vec![Display {
+            id: 1,
+            rect: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            scale: 1.0,
+            primary: true,
+            builtin: true,
+            name: "x".into(),
+        }]);
+        shared.set_config(HookConfig {
+            layout,
+            armed: vec![Side::Top],
+            params: EdgeParams {
+                cooldown_ms: 0,
+                ..EdgeParams::default()
+            },
+            require_modifier: Some(Mods::CTRL),
+            hotkeys: vec![],
+        });
+        shared.set_edges_enabled(true);
+        core.on_key(k::LGUI, true, false, true); // injected Win
+        core.on_mouse_move(Point::new(900.0, 400.0), (0.0, -5.0), false);
+        core.on_mouse_move(Point::new(900.0, 0.0), (0.0, -5.0), false);
+        assert!(drain(&mut rx).is_empty(), "Win is not the gate key");
+        shared.set_remote_mods(Mods::CTRL);
+        core.on_mouse_move(Point::new(900.0, 400.0), (0.0, -5.0), false);
+        core.on_mouse_move(Point::new(900.0, 0.0), (0.0, -5.0), false);
+        let ev = drain(&mut rx);
+        assert!(
+            matches!(ev.as_slice(), [HookEvent::Edge(c)] if c.side == Side::Top),
+            "{ev:?}"
+        );
     }
 
     #[test]

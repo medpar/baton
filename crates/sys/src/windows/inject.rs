@@ -73,6 +73,9 @@ fn send(inputs: &[INPUT]) {
 
 pub struct Injector {
     held: ModState,
+    /// While a Windows key is held: where the pointer was when it went down,
+    /// and whether another key was pressed since.
+    win_hold: Option<(Point, bool)>,
     keys_down: HashSet<Key>,
     buttons: u8,
     layout: Layout,
@@ -86,6 +89,7 @@ impl Injector {
     pub fn new() -> Result<Self, SysError> {
         Ok(Self {
             held: ModState::default(),
+            win_hold: None,
             keys_down: HashSet::new(),
             buttons: 0,
             layout: Layout::new(super::displays()),
@@ -105,6 +109,29 @@ impl Injector {
 
     pub fn key(&mut self, key: Key, down: bool) {
         let Some(wk) = keys::to_win(key) else { return };
+        // Holding the Windows key while moving the mouse (e.g. Ctrl on a Mac
+        // keyboard, sent as Win, held to switch at an edge) must not open the
+        // Start menu on release: tap a no-op key first, as Windows itself
+        // does for Win+drag.
+        if matches!(key, k::LGUI | k::RGUI) {
+            if down {
+                if self.win_hold.is_none() {
+                    let at = super::cursor_pos().unwrap_or(Point::new(0.0, 0.0));
+                    self.win_hold = Some((at, false));
+                }
+            } else if let Some((at, other_key)) = self.win_hold.take() {
+                let now = super::cursor_pos().unwrap_or(at);
+                let moved = (now.x - at.x).abs() + (now.y - at.y).abs() > 24.0;
+                if moved && !other_key {
+                    send(&[
+                        key_input(VK_MASK, 0, 0),
+                        key_input(VK_MASK, 0, KEYEVENTF_KEYUP),
+                    ]);
+                }
+            }
+        } else if down && let Some((_, other)) = self.win_hold.as_mut() {
+            *other = true;
+        }
         self.held.update(key, down);
         if down {
             self.keys_down.insert(key);
@@ -229,6 +256,7 @@ impl Injector {
             }
         }
         self.held = ModState::default();
+        self.win_hold = None;
         self.buttons = 0;
     }
 
