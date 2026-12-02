@@ -213,7 +213,7 @@ class MockBackend {
       mice: mouseHere
         ? [
             {
-              unit_id: "31481E3F",
+              unit_id: "A1B2C3D4",
               name: "MX Anywhere 3",
               channel: this.cfg.mouse.this_channel ?? 0,
               channels: 3,

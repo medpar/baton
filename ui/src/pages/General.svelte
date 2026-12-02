@@ -121,7 +121,7 @@
   </Group>
 
   {#if isWindows && helper?.supported}
-    <Group title="Sign-in screen and admin apps" note="Windows only lets a helper running as SYSTEM type on the sign-in screen, in UAC prompts and in apps run as administrator. Installing it asks for administrator rights once and adds a firewall rule for Baton.">
+    <Group title="Windows sign-in screen" note="Windows doesn't let apps type on the sign-in or lock screen. Baton Helper is a small system service that types your forwarded keys there, so you can enter your PIN from this keyboard. For safety it never types into UAC prompts or administrator apps, and only the Baton app can use it. Installing it asks for administrator rights once and adds a firewall rule for Baton. Leave it off if you unlock with Windows Hello or the laptop's own keyboard.">
       <Row
         label="Baton Helper"
         description={helper.installed ? (helper.running ? "Installed and running" : "Installed, not running") : "Not installed: forwarded keys stop at the sign-in screen"}

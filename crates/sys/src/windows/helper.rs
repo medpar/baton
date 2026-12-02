@@ -1,14 +1,20 @@
 //! Optional "Baton Helper" for Windows (needs administrator rights once).
 //!
-//! Windows does not let normal programs type on the sign-in screen, in UAC
-//! prompts or into apps running as administrator. The helper is a small
-//! LocalSystem service that keeps an injector process running in the active
-//! console session. Baton sends the input it receives from the other computer
-//! to that injector through a local named pipe; the injector follows the
-//! input desktop (Default or Winlogon) and calls SendInput there.
+//! Windows does not let normal programs type on the sign-in or lock screen.
+//! The helper is a small LocalSystem service that keeps an injector process
+//! running in the active console session. While the sign-in/lock screen is
+//! showing, Baton hands the keys it receives from the other computer to that
+//! injector through a local named pipe, and the injector types them there.
 //!
-//! Without the helper Baton injects directly (everything but the secure
-//! desktop and elevated windows works).
+//! Security model (the injector is SYSTEM, so it must never become a way for
+//! an ordinary program to drive elevated UI):
+//! - the pipe only admits SYSTEM and the user signed in to the console, and
+//!   rejects remote clients;
+//! - a client is served only if its executable is the Baton app recorded at
+//!   install time (`allowed-client.txt` in the admin-only install folder);
+//! - input is injected only on the sign-in/lock screen (the Winlogon desktop
+//!   while no UAC prompt is up). UAC prompts, administrator apps and the
+//!   normal desktop are never driven by the helper.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,37 +27,44 @@ use windows_sys::Win32::Foundation::{
     INVALID_HANDLE_VALUE, LocalFree, STILL_ACTIVE,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{
-    DuplicateTokenEx, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SecurityImpersonation,
-    SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
+    DuplicateTokenEx, GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    SecurityImpersonation, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TOKEN_USER, TokenPrimary, TokenSessionId,
+    TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
 };
-use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+};
+use windows_sys::Win32::System::RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken};
 use windows_sys::Win32::System::StationsAndDesktops::{
-    CloseDesktop, HDESK, OpenInputDesktop, SetThreadDesktop,
+    CloseDesktop, GetUserObjectInformationW, HDESK, OpenInputDesktop, SetThreadDesktop, UOI_NAME,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess,
-    OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess,
+    CREATE_NO_WINDOW, CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcess,
+    OpenProcessToken, PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, STARTUPINFOW, TerminateProcess,
 };
+use windows_sys::core::PWSTR;
 
 use super::wide;
 use crate::platform::Injector;
 
 pub const SERVICE_NAME: &str = "BatonHelper";
 const PIPE_NAME: &str = r"\\.\pipe\baton-inject";
-/// SYSTEM full access, interactive users may write.
-const PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;GRGW;;;IU)";
 const HELPER_EXE: &str = "baton-helper.exe";
+/// Names the one executable allowed to use the pipe. Lives next to the
+/// helper in the admin-only install folder.
+const ALLOWED_CLIENT_FILE: &str = "allowed-client.txt";
 const FIREWALL_RULE: &str = "Baton";
 
 // ---------------------------------------------------------------------------
@@ -148,17 +161,40 @@ impl Drop for HelperClient {
 // Injector process (runs as SYSTEM inside the user's session)
 // ---------------------------------------------------------------------------
 
+fn wide_to_string(buf: &[u16]) -> String {
+    let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+fn normalize_path(p: &str) -> String {
+    p.trim()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .to_lowercase()
+}
+
 struct DesktopFollower(HDESK);
 
 impl DesktopFollower {
-    /// Attach this thread to whichever desktop receives input right now.
-    fn follow(&mut self) {
-        // SAFETY: desktop handles are opened and closed in pairs.
+    /// Attach this thread to whichever desktop receives input right now and
+    /// return its name ("Default", "Winlogon", ...).
+    fn follow(&mut self) -> Option<String> {
+        // SAFETY: desktop handles are opened and closed in pairs; the name
+        // buffer is a local array of the size passed.
         unsafe {
             let d = OpenInputDesktop(0, 0, GENERIC_ALL);
             if d.is_null() {
-                return;
+                return None;
             }
+            let mut buf = [0u16; 64];
+            let mut needed = 0u32;
+            let named = GetUserObjectInformationW(
+                d as HANDLE,
+                UOI_NAME,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 2) as u32,
+                &mut needed,
+            ) != 0;
             if SetThreadDesktop(d) != 0 {
                 if !self.0.is_null() {
                     CloseDesktop(self.0);
@@ -166,8 +202,125 @@ impl DesktopFollower {
                 self.0 = d;
             } else {
                 CloseDesktop(d);
+                return None;
+            }
+            named.then(|| wide_to_string(&buf))
+        }
+    }
+}
+
+/// Whether a process with this executable name is running. Errors count as
+/// "running" so the caller fails closed.
+fn process_running(exe: &str) -> bool {
+    // SAFETY: snapshot handle closed below; the entry is a sized local.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return true;
+        }
+        let mut e = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        if Process32FirstW(snap, &mut e) != 0 {
+            loop {
+                if wide_to_string(&e.szExeFile).eq_ignore_ascii_case(exe) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snap, &mut e) == 0 {
+                    break;
+                }
             }
         }
+        CloseHandle(snap);
+        found
+    }
+}
+
+/// Caches the "is a UAC prompt up" check (consent.exe) for a short time.
+#[derive(Default)]
+struct UacWatch {
+    checked: Option<Instant>,
+    active: bool,
+}
+
+impl UacWatch {
+    fn prompt_up(&mut self) -> bool {
+        if self
+            .checked
+            .is_none_or(|t| t.elapsed() > Duration::from_millis(250))
+        {
+            self.active = process_running("consent.exe");
+            self.checked = Some(Instant::now());
+        }
+        self.active
+    }
+}
+
+/// Executable of the process at the other end of `pipe`.
+fn client_image(pipe: HANDLE) -> Option<String> {
+    let mut pid = 0u32;
+    // SAFETY: plain queries; the process handle is closed below.
+    unsafe {
+        if GetNamedPipeClientProcessId(pipe, &mut pid) == 0 || pid == 0 {
+            return None;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(h);
+        ok.then(|| String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]))
+    }
+}
+
+/// The Baton app path recorded at install time.
+fn allowed_client() -> Option<String> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let s = normalize_path(&std::fs::read_to_string(dir.join(ALLOWED_CLIENT_FILE)).ok()?);
+    (!s.is_empty()).then_some(s)
+}
+
+/// String SID of the user signed in to the console session.
+fn console_user_sid() -> Option<String> {
+    // SAFETY: the token, the SID string and the buffer are released below;
+    // the buffer is u64-aligned for TOKEN_USER.
+    unsafe {
+        let mut token: HANDLE = null_mut();
+        if WTSQueryUserToken(WTSGetActiveConsoleSessionId(), &mut token) == 0 {
+            return None;
+        }
+        let mut needed = 0u32;
+        GetTokenInformation(token, TokenUser, null_mut(), 0, &mut needed);
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(8)];
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * 8) as u32,
+            &mut needed,
+        ) != 0;
+        CloseHandle(token);
+        if !ok {
+            return None;
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut s: PWSTR = null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut s) == 0 || s.is_null() {
+            return None;
+        }
+        let mut n = 0;
+        while *s.add(n) != 0 {
+            n += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(s, n));
+        LocalFree(s as HLOCAL);
+        Some(sid)
     }
 }
 
@@ -193,8 +346,9 @@ fn read_exact(pipe: HANDLE, buf: &mut [u8]) -> bool {
     true
 }
 
-fn create_pipe() -> HANDLE {
-    let sddl = wide(PIPE_SDDL);
+/// A pipe instance only SYSTEM and `user_sid` can open.
+fn create_pipe(user_sid: &str) -> HANDLE {
+    let sddl = wide(&format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{user_sid})"));
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: SDDL string is NUL-terminated; the descriptor is freed below.
     unsafe {
@@ -231,8 +385,14 @@ fn create_pipe() -> HANDLE {
 /// Entry point of `baton --helper-injector`. Never returns normally.
 pub fn run_injector() -> ! {
     let mut desk = DesktopFollower(null_mut());
+    let mut uac = UacWatch::default();
     loop {
-        let pipe = create_pipe();
+        // No pipe until someone is signed in: the ACL names that user.
+        let Some(sid) = console_user_sid() else {
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        };
+        let pipe = create_pipe(&sid);
         if pipe == INVALID_HANDLE_VALUE {
             std::thread::sleep(Duration::from_secs(2));
             continue;
@@ -240,7 +400,12 @@ pub fn run_injector() -> ! {
         // SAFETY: waits for one client on our pipe instance.
         let connected = unsafe { ConnectNamedPipe(pipe, null_mut()) } != 0
             || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-        if connected {
+        let trusted = connected
+            && matches!(
+                (allowed_client(), client_image(pipe)),
+                (Some(allowed), Some(image)) if normalize_path(&image) == allowed
+            );
+        if trusted {
             if let Ok(mut inj) = Injector::new() {
                 let mut len = [0u8; 4];
                 while read_exact(pipe, &mut len) {
@@ -255,9 +420,16 @@ pub fn run_injector() -> ! {
                     let Ok(input) = protocol::decode::<Input>(&body) else {
                         continue;
                     };
-                    desk.follow();
-                    apply(&mut inj, input);
+                    // Only the sign-in / lock screen: never UAC prompts,
+                    // administrator apps or the normal desktop.
+                    let signin = desk
+                        .follow()
+                        .is_some_and(|d| d.eq_ignore_ascii_case("Winlogon"));
+                    if signin && !uac.prompt_up() {
+                        apply(&mut inj, input);
+                    }
                 }
+                // Key-ups only: release whatever was pressed here.
                 desk.follow();
                 inj.release_all();
             }
@@ -488,6 +660,9 @@ pub fn install(app_exe: &Path) -> Result<(), String> {
     let target = dir.join(HELPER_EXE);
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     std::fs::copy(&me, &target).map_err(|e| format!("cannot copy the helper: {e}"))?;
+    // Only this executable may talk to the helper (folder is admin-only).
+    std::fs::write(dir.join(ALLOWED_CLIENT_FILE), app_exe.display().to_string())
+        .map_err(|e| format!("cannot record the Baton app path: {e}"))?;
 
     let m = ServiceManager::local_computer(
         None::<&str>,
@@ -512,9 +687,7 @@ pub fn install(app_exe: &Path) -> Result<(), String> {
             ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS,
         )
         .map_err(|e| format!("cannot create the service: {e}"))?;
-    let _ = svc.set_description(
-        "Lets Baton type on the Windows sign-in screen, in UAC prompts and in administrator apps.",
-    );
+    let _ = svc.set_description("Lets Baton type on the Windows sign-in and lock screen.");
     svc.start::<&str>(&[])
         .map_err(|e| format!("cannot start the service: {e}"))?;
 
@@ -569,6 +742,7 @@ pub fn uninstall() -> Result<(), String> {
     let r = uninstall_service_only();
     std::thread::sleep(Duration::from_millis(500));
     let _ = std::fs::remove_file(helper_dir().join(HELPER_EXE));
+    let _ = std::fs::remove_file(helper_dir().join(ALLOWED_CLIENT_FILE));
     let _ = std::fs::remove_dir(helper_dir());
     netsh(&[
         "advfirewall",

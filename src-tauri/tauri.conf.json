@@ -24,7 +24,7 @@
     "category": "Utility",
     "shortDescription": "Pass keyboard, mouse and monitor between computers",
     "longDescription": "Baton moves your Logitech mouse, keyboard and monitor input between a Mac and a Windows PC when the pointer crosses the screen edge, from a shortcut, the menu bar or Raycast.",
-    "copyright": "© 2026 Mario. MIT License.",
+    "copyright": "© 2026 medpar. MIT License.",
     "homepage": "https://github.com/medpar/baton",
     "icon": [
       "icons/32x32.png",

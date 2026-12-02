@@ -197,6 +197,29 @@ async fn run_command(engine: &EngineHandle, cmd: Command) -> Reply {
     reply(&s, true, msg)
 }
 
+/// Only the current user (and SYSTEM on Windows) may open the control socket.
+#[cfg(unix)]
+fn restrict(opts: ListenerOptions<'_>) -> ListenerOptions<'_> {
+    // interprocess cannot set the mode on macOS; the socket is chmod-ed
+    // right after creation (its folder is private to the user anyway).
+    opts
+}
+
+#[cfg(windows)]
+fn restrict(opts: ListenerOptions<'_>) -> ListenerOptions<'_> {
+    use interprocess::os::windows::local_socket::ListenerOptionsExt;
+    use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+    // Protected DACL: SYSTEM and the pipe's owner (this user) only — no
+    // "Everyone: read" default, no other users.
+    match widestring::U16CString::from_str("D:P(A;;GA;;;SY)(A;;GA;;;OW)")
+        .ok()
+        .and_then(|s| SecurityDescriptor::deserialize(&s).ok())
+    {
+        Some(sd) => opts.security_descriptor(sd),
+        None => opts,
+    }
+}
+
 /// Serve the control socket until the app exits.
 pub async fn serve(engine: EngineHandle, app: AppHandle) {
     let Ok(name) = name() else { return };
@@ -207,13 +230,21 @@ pub async fn serve(engine: EngineHandle, app: AppHandle) {
             let _ = std::fs::remove_file(&path);
         }
     }
-    let listener = match ListenerOptions::new().name(name).create_tokio() {
+    let listener = match restrict(ListenerOptions::new().name(name)).create_tokio() {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!("control socket unavailable: {e}");
             return;
         }
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(
+            crate::paths::socket_path(),
+            std::fs::Permissions::from_mode(0o600),
+        );
+    }
     loop {
         match listener.accept().await {
             Ok(conn) => {

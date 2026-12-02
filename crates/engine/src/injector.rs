@@ -57,6 +57,10 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
     };
     #[cfg(windows)]
     let mut helper = baton_sys::platform::helper::HelperClient::default();
+    // The helper only types on the sign-in/lock screen; everything else is
+    // injected here. Checked at most every 100 ms.
+    #[cfg(windows)]
+    let mut signin = (std::time::Instant::now(), false);
     let mut pending: Option<Input> = None;
     loop {
         let input = match pending.take() {
@@ -67,8 +71,9 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
             },
         };
         let Some(inj) = inj.as_mut() else { continue };
-        // With the Windows helper installed, input goes through it so it also
-        // reaches the sign-in screen, UAC prompts and elevated apps.
+        // With the Windows helper installed, input typed while the sign-in or
+        // lock screen is up goes through it (normal apps can't reach that
+        // screen). The helper refuses UAC prompts and administrator apps.
         #[cfg(windows)]
         {
             let scaled = match input {
@@ -100,7 +105,13 @@ fn run(rx: Receiver<Input>, hardware: bool, speeds: Arc<Speeds>) {
                 }
                 other => other,
             };
-            if helper.send(&scaled) {
+            if signin.0.elapsed() > std::time::Duration::from_millis(100) {
+                signin = (
+                    std::time::Instant::now(),
+                    baton_sys::platform::screen_locked(),
+                );
+            }
+            if signin.1 && helper.send(&scaled) {
                 continue;
             }
             if let Input::Move { dx, dy } = scaled {
