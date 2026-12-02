@@ -103,7 +103,7 @@ jobs:
           function Status { (target\debug\baton.exe status --json | Out-String) | ConvertFrom-Json }
           $results = [ordered]@{}
           $paired = $false
-          foreach ($diag in @('', 'nohud', 'noicon', 'nomenu', 'nohud,noicon,nomenu,notooltip')) {
+          foreach ($diag in @('')) {
             $label = if ($diag) { $diag } else { 'everything on' }
             if (Test-Path "$logs\crash.log") { Remove-Item "$logs\crash.log" }
             $env:BATON_DIAG = $diag

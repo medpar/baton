@@ -35,7 +35,7 @@ NuPhy Air V3 keyboards run proprietary firmware without a host-switching command
 - **Low latency**: QUIC streams with priorities, a dedicated injection thread, and an optional Wi-Fi keep-awake while forwarding.
 - **Automatic updates** from GitHub Releases on both platforms (signed), installed while you're away from the computer.
 - **One setup for both computers**: the screen arrangement and the monitor and clipboard switches sync between them; change them on either one.
-- Menu-bar/tray menu, a switch HUD, launch at login, per-computer modifier remapping, pointer/scroll speed, and more.
+- Menu-bar/tray menu, a switch indicator (macOS), launch at login, per-computer modifier remapping, pointer/scroll speed, and more.
 
 ## Install
 
