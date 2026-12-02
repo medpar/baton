@@ -29,6 +29,8 @@ pub enum Request {
     Logs {
         peer: String,
     },
+    /// Quit the app.
+    Quit,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -112,6 +114,16 @@ async fn handle(conn: Stream, engine: EngineHandle, app: AppHandle) {
         }
         Ok(Request::Command(cmd)) => run_command(&engine, cmd).await,
         Ok(Request::Logs { peer }) => fetch_logs(&engine, &peer).await,
+        Ok(Request::Quit) => {
+            let (h, e) = (app.clone(), engine.clone());
+            tauri::async_runtime::spawn(async move {
+                // Let the reply go out first.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                e.send(Command::Shutdown);
+                h.exit(0);
+            });
+            reply(&engine.snapshot(), true, "Quitting Baton".into())
+        }
         Ok(Request::Update { install }) => {
             let s = engine.snapshot();
             match crate::update::check(&app).await {

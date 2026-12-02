@@ -23,6 +23,14 @@ fn stamp() -> String {
     format!("unix {secs}")
 }
 
+/// Add a line to `logs/crash.log`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn note(text: &str) {
+    let dir = crate::paths::log_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    append(&dir.join("crash.log"), &format!("[{}] {text}\n\n", stamp()));
+}
+
 pub fn install() {
     let dir = crate::paths::log_dir();
     let _ = std::fs::create_dir_all(&dir);

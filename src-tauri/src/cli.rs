@@ -18,6 +18,7 @@ USAGE:
     baton settings [section]                        Open the settings window
     baton update [--check]                          Install the latest version (or only check)
     baton logs [computer]                           Print another computer's recent log
+    baton quit                                      Quit Baton
     baton --version
 ";
 
@@ -107,6 +108,7 @@ pub fn run(args: &[String]) -> Option<i32> {
             peer: rest.join(" "),
         },
         "settings" | "open" => Request::Open(rest.first().cloned()),
+        "quit" | "exit" => Request::Quit,
         "update" => Request::Update {
             install: !args.iter().any(|a| a == "--check"),
         },

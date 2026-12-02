@@ -157,73 +157,60 @@ jobs:
           Stop-Process -Id $sim.Id -Force -ErrorAction SilentlyContinue
           if ($results.Values | Where-Object { $_ -ne 'survived' }) { throw "the app did not survive every phase" }
 
-      - name: Crash recovery (Windows restarts a crashed Baton)
+      - name: Crash recovery (the watchdog restarts a crashed Baton)
         # Crash the running app the way a native fault would (a thread that
-        # jumps to address 0) and expect Windows Error Reporting to start it
-        # again, as it does on a normal Windows 11 PC (the runner image turns
-        # error reporting off, so it is turned on here first).
+        # jumps to address 0): its watchdog must start it again, and must
+        # leave it alone after a normal quit.
         shell: pwsh
         run: |
-          $wer = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
-          Write-Host "===== error reporting before ====="
-          Get-ItemProperty $wer -ErrorAction SilentlyContinue | Select-Object Disabled, DontShowUI, LoggingDisabled | Format-List | Out-String | Write-Host
-          Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting' -ErrorAction SilentlyContinue | Format-List | Out-String | Write-Host
-          Get-Service WerSvc | Format-List Status, StartType | Out-String | Write-Host
-          Set-ItemProperty $wer -Name Disabled -Value 0 -Type DWord
-          Set-ItemProperty $wer -Name DontShowUI -Value 1 -Type DWord
-          Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting' -Name Disabled -ErrorAction SilentlyContinue
-          Set-Service WerSvc -StartupType Manual -ErrorAction SilentlyContinue
-          Start-Service WerSvc -ErrorAction SilentlyContinue
-
           $logs = "$env:APPDATA\io.github.medpar.baton\logs"
           if (Test-Path "$logs\crash.log") { Remove-Item "$logs\crash.log" }
+          function Apps { Get-CimInstance Win32_Process -Filter "Name='baton.exe'" | Where-Object { $_.CommandLine -notlike '*--watchdog*' } }
+          function Watchdogs { Get-CimInstance Win32_Process -Filter "Name='baton.exe'" | Where-Object { $_.CommandLine -like '*--watchdog*' } }
           $app = Start-Process -FilePath target\debug\baton.exe -PassThru
-          Start-Sleep -Seconds 70  # Windows restarts only apps that ran for a minute
+          Start-Sleep -Seconds 25  # the watchdog ignores crashes in the first 20 s
+          $dogs = @(Watchdogs | Where-Object { $_.CommandLine -like "*--watchdog $($app.Id)*" })
+          Write-Host "watchdog: $($dogs.Count) process(es): $($dogs.CommandLine)"
+          if ($dogs.Count -ne 1) { throw "expected one watchdog for the app" }
           Add-Type -TypeDefinition @"
           using System;
-          using System.Text;
           using System.Runtime.InteropServices;
           public static class Crasher {
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern IntPtr CreateRemoteThread(IntPtr process, IntPtr attributes, UIntPtr stack, IntPtr start, IntPtr parameter, uint flags, IntPtr id);
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-            public static extern int GetApplicationRestartSettings(IntPtr process, StringBuilder cmd, ref uint size, out uint flags);
           }
           "@
           $h = [Crasher]::OpenProcess(0x1FFFFF, $false, $app.Id)
-          $buf = New-Object System.Text.StringBuilder 1024
-          $size = [uint32]1024
-          $flags = [uint32]0
-          $hr = [Crasher]::GetApplicationRestartSettings($h, $buf, [ref]$size, [ref]$flags)
-          Write-Host ("restart registration: hr=0x{0:X8} command='{1}' flags={2}" -f $hr, $buf, $flags)
-          if ($hr -ne 0) { throw "Baton did not register for restart" }
           $t = [Crasher]::CreateRemoteThread($h, [IntPtr]::Zero, [UIntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, 0, [IntPtr]::Zero)
           Write-Host "faulting thread: $t"
           $app.WaitForExit(60000) | Out-Null
           if (-not $app.HasExited) { throw "the app did not crash" }
           Write-Host ("crashed: exit code 0x{0:X8}" -f $app.ExitCode)
           $new = $null
-          $deadline = (Get-Date).AddSeconds(120)
+          $deadline = (Get-Date).AddSeconds(30)
           do {
-            Start-Sleep -Seconds 3
-            $new = Get-Process -Name baton -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $app.Id } | Select-Object -First 1
+            Start-Sleep -Seconds 1
+            $new = Apps | Where-Object { $_.ProcessId -ne $app.Id } | Select-Object -First 1
           } until ($new -or (Get-Date) -gt $deadline)
           Write-Host "===== crash.log ====="
           Get-Content "$logs\crash.log" -ErrorAction SilentlyContinue
-          Write-Host "===== Windows error reports ====="
-          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
-            Where-Object { $_.ProviderName -in 'Application Error','Windows Error Reporting' } |
-            Select-Object -First 4 | ForEach-Object { $_.TimeCreated; $_.ProviderName; $_.Message }
           if (-not (Select-String -Path "$logs\crash.log" -Pattern "crashed: exception 0xC0000005" -Quiet)) { throw "the crash was not logged" }
-          if (-not $new) { throw "Windows did not restart Baton after the crash" }
-          $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($new.Id)").CommandLine
-          Write-Host "restarted as PID $($new.Id): $cmd"
-          Start-Sleep -Seconds 10
+          if (-not $new) { throw "the watchdog did not restart Baton after the crash" }
+          Write-Host "restarted as PID $($new.ProcessId): $($new.CommandLine)"
+          Start-Sleep -Seconds 8
           target\debug\baton.exe status
           if ($LASTEXITCODE -ne 0) { throw "the restarted app does not answer" }
-          Stop-Process -Id $new.Id -Force
+          $dogs = @(Watchdogs | Where-Object { $_.CommandLine -like "*--watchdog $($new.ProcessId)*" })
+          if ($dogs.Count -ne 1) { throw "the restarted app has no watchdog" }
+
+          # A normal quit: nothing comes back, and the watchdog goes away.
+          target\debug\baton.exe quit
+          Start-Sleep -Seconds 8
+          $left = @(Get-CimInstance Win32_Process -Filter "Name='baton.exe'")
+          Write-Host "after quit: $($left.Count) Baton process(es) $($left.CommandLine)"
+          if ($left.Count -ne 0) { throw "Baton or its watchdog is still running after quitting" }
 
   update-windows:
     # The path a Windows user takes: install an old release (0.1.1, what the
