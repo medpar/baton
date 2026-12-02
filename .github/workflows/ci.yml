@@ -191,7 +191,24 @@ jobs:
           } until ($v.StartsWith("$latest") -or (Get-Date) -gt $deadline)
           Write-Host "installed after update: $v"
           if (-not $v.StartsWith("$latest")) { throw "did not update to $latest" }
-          Start-Sleep -Seconds 15
-          & $exe status
-          if ($LASTEXITCODE -ne 0) { throw "the updated app did not restart" }
+          # The installed app is a windowed program, so ask it over its
+          # control pipe (PowerShell doesn't wait for windowed programs).
+          $name = 'baton-' + ($env:USERNAME -replace '[^A-Za-z0-9]', '') + '.sock'
+          $reply = $null
+          $deadline = (Get-Date).AddSeconds(60)
+          do {
+            Start-Sleep -Seconds 3
+            try {
+              $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', $name, [System.IO.Pipes.PipeDirection]::InOut)
+              $p.Connect(2000)
+              $w = New-Object System.IO.StreamWriter($p)
+              $w.AutoFlush = $true
+              $w.WriteLine('"status"')
+              $reply = (New-Object System.IO.StreamReader($p)).ReadLine()
+              $p.Dispose()
+            } catch { $reply = $null }
+          } until ($reply -or (Get-Date) -gt $deadline)
+          Get-Process -Name baton -ErrorAction SilentlyContinue | Format-Table Id, Path, StartTime -AutoSize | Out-String | Write-Host
           Get-ChildItem "$env:APPDATA\io.github.medpar.baton\logs" -Filter 'baton*.log' | ForEach-Object { Get-Content $_.FullName -Tail 15 }
+          if (-not $reply) { throw "the updated app did not start again" }
+          Write-Host "running after the update: $reply"
