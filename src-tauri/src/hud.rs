@@ -9,6 +9,9 @@ use tauri::AppHandle;
 const VISIBLE: Duration = Duration::from_millis(1100);
 
 pub fn show(app: &AppHandle, text: String) {
+    if crate::diag::off("hud") {
+        return;
+    }
     #[cfg(target_os = "macos")]
     {
         let h = app.clone();

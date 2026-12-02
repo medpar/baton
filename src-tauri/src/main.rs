@@ -7,6 +7,7 @@ mod app;
 mod cli;
 mod commands;
 mod crash;
+mod diag;
 mod hud;
 mod ipc;
 mod logging;
