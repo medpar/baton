@@ -103,6 +103,14 @@ pub fn external_input() -> ExternalInput {
 
 #[cfg(not(windows))]
 pub fn external_input() -> ExternalInput {
+    // Lid closed: the built-in keyboard and trackpad can't be used, so all
+    // input here comes from external devices (even if one is dozing).
+    if crate::platform::lid_closed() {
+        return ExternalInput {
+            keyboard: true,
+            pointer: true,
+        };
+    }
     let mut out = ExternalInput::default();
     let Ok(api) = api() else { return out };
     let mut api = api.lock();

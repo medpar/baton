@@ -528,6 +528,46 @@ pub fn computer_name() -> String {
 }
 
 /// Seconds since the last physical keyboard or mouse input on this computer.
+/// The MacBook's lid is closed (clamshell mode): its own keyboard and
+/// trackpad can't be in use.
+pub fn lid_closed() -> bool {
+    // SAFETY: standard IOKit iteration; every object is released and the
+    // property follows the create rule.
+    unsafe {
+        let mut iter = 0u32;
+        if IOServiceGetMatchingServices(
+            kIOMainPortDefault,
+            IOServiceMatching(c"IOPMrootDomain".as_ptr()),
+            &mut iter,
+        ) != 0
+        {
+            return false;
+        }
+        let key = cfstr("AppleClamshellState");
+        let mut closed = false;
+        loop {
+            let s = IOIteratorNext(iter);
+            if s == 0 {
+                break;
+            }
+            let v = IORegistryEntryCreateCFProperty(
+                s,
+                key.as_concrete_TypeRef(),
+                kCFAllocatorDefault,
+                0,
+            );
+            if !v.is_null() {
+                closed |= CFType::wrap_under_create_rule(v)
+                    .downcast::<CFBoolean>()
+                    .is_some_and(bool::from);
+            }
+            IOObjectRelease(s);
+        }
+        IOObjectRelease(iter);
+        closed
+    }
+}
+
 pub fn idle_seconds() -> f64 {
     // SAFETY: read-only query; u32::MAX is kCGAnyInputEventType.
     unsafe { CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, u32::MAX) }

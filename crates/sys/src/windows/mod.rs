@@ -374,6 +374,11 @@ pub fn computer_name() -> String {
 }
 
 /// Seconds since the last keyboard or mouse input in this session.
+/// Not detected on Windows (laptops there are usually used open).
+pub fn lid_closed() -> bool {
+    false
+}
+
 pub fn idle_seconds() -> f64 {
     use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
