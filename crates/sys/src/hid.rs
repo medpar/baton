@@ -80,6 +80,50 @@ pub fn scan() -> Result<Vec<Candidate>, HidError> {
     Ok(out)
 }
 
+/// External input devices connected right now (USB or Bluetooth), as opposed
+/// to a laptop's built-in keyboard and trackpad.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExternalInput {
+    pub keyboard: bool,
+    pub pointer: bool,
+}
+
+/// `external_input` is free to call here (no device enumeration).
+pub const EXTERNAL_INPUT_IS_CHEAP: bool = cfg!(windows);
+
+/// macOS: connected USB/Bluetooth keyboards and pointers (IOKit drops
+/// Bluetooth devices when they disconnect). Windows lists paired Bluetooth
+/// devices even while they are connected to another computer, so there it
+/// means "sent input in the last 30 minutes".
+#[cfg(windows)]
+pub fn external_input() -> ExternalInput {
+    let (keyboard, pointer) = crate::platform::recent_external_input(30 * 60 * 1000);
+    ExternalInput { keyboard, pointer }
+}
+
+#[cfg(not(windows))]
+pub fn external_input() -> ExternalInput {
+    let mut out = ExternalInput::default();
+    let Ok(api) = api() else { return out };
+    let mut api = api.lock();
+    if api.reset_devices().is_err() || api.add_devices(0, 0).is_err() {
+        return out;
+    }
+    for d in api.device_list() {
+        let external =
+            matches!(d.bus_type(), BusType::Usb | BusType::Bluetooth) && d.vendor_id() != 0;
+        if !external || d.usage_page() != 0x01 {
+            continue;
+        }
+        match d.usage() {
+            0x06 => out.keyboard = true,
+            0x02 => out.pointer = true,
+            _ => {}
+        }
+    }
+    out
+}
+
 /// An open HID++ device.
 pub struct Hidpp {
     dev: HidDevice,

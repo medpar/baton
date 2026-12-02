@@ -24,6 +24,9 @@ pub struct Config {
     pub network: NetworkCfg,
     pub updates: UpdatesCfg,
     pub peers: Vec<PeerCfg>,
+    /// When the settings shared with paired computers (monitor and clipboard)
+    /// last changed, in Unix milliseconds. The newest copy wins.
+    pub shared_stamp: u64,
 }
 
 impl Default for Config {
@@ -40,6 +43,7 @@ impl Default for Config {
             network: NetworkCfg::default(),
             updates: UpdatesCfg::default(),
             peers: Vec::new(),
+            shared_stamp: 0,
         }
     }
 }
@@ -232,6 +236,9 @@ pub struct MouseCfg {
     pub scroll_speed: f64,
     /// Zero-based Easy-Switch channel this computer uses (learned).
     pub this_channel: Option<u8>,
+    /// Also forward this computer's own trackpad (and other non-Logitech
+    /// pointing devices) to the active computer.
+    pub forward_trackpad: bool,
 }
 
 impl Default for MouseCfg {
@@ -244,6 +251,7 @@ impl Default for MouseCfg {
             pointer_speed: 1.0,
             scroll_speed: 1.0,
             this_channel: None,
+            forward_trackpad: false,
         }
     }
 }
@@ -253,11 +261,17 @@ impl Default for MouseCfg {
 pub struct KeyboardCfg {
     /// Forward keys typed on this computer to the active computer.
     pub follow: bool,
+    /// Also forward this computer's own (built-in) keyboard. External USB and
+    /// Bluetooth keyboards always follow when `follow` is on.
+    pub builtin: bool,
 }
 
 impl Default for KeyboardCfg {
     fn default() -> Self {
-        Self { follow: true }
+        Self {
+            follow: true,
+            builtin: false,
+        }
     }
 }
 
@@ -365,6 +379,9 @@ pub struct PeerCfg {
     pub addresses: Vec<String>,
     /// Where the peer sits relative to this computer.
     pub side: Option<Side>,
+    /// When `side` was last arranged by hand (unix ms, 0 = never). The newer
+    /// arrangement wins when two computers disagree.
+    pub side_stamp: u64,
     /// Zero-based Easy-Switch channel the mouse uses on the peer.
     pub mouse_channel: Option<u8>,
     /// Input code of the peer on the shared monitor.
@@ -383,11 +400,31 @@ impl Default for PeerCfg {
             fingerprint: String::new(),
             addresses: Vec::new(),
             side: None,
+            side_stamp: 0,
             mouse_channel: None,
             monitor_input: None,
             key_remap: KeyRemap::default(),
             enabled: true,
         }
+    }
+}
+
+/// Settings synchronized between paired computers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedSettings {
+    pub stamp: u64,
+    pub monitor_enabled: bool,
+    pub monitor_switch_on: MonitorSwitchOn,
+    pub clipboard_enabled: bool,
+    pub clipboard_images: bool,
+}
+
+impl SharedSettings {
+    pub fn same_values(&self, o: &SharedSettings) -> bool {
+        self.monitor_enabled == o.monitor_enabled
+            && self.monitor_switch_on == o.monitor_switch_on
+            && self.clipboard_enabled == o.clipboard_enabled
+            && self.clipboard_images == o.clipboard_images
     }
 }
 
@@ -436,6 +473,25 @@ impl Config {
                 }
             }
         }
+    }
+
+    /// Settings kept identical on every paired computer.
+    pub fn shared(&self) -> SharedSettings {
+        SharedSettings {
+            stamp: self.shared_stamp,
+            monitor_enabled: self.monitor.enabled,
+            monitor_switch_on: self.monitor.switch_on,
+            clipboard_enabled: self.clipboard.enabled,
+            clipboard_images: self.clipboard.images,
+        }
+    }
+
+    pub fn apply_shared(&mut self, s: &SharedSettings) {
+        self.shared_stamp = s.stamp;
+        self.monitor.enabled = s.monitor_enabled;
+        self.monitor.switch_on = s.monitor_switch_on;
+        self.clipboard.enabled = s.clipboard_enabled;
+        self.clipboard.images = s.clipboard_images;
     }
 
     pub fn peer(&self, id: &str) -> Option<&PeerCfg> {

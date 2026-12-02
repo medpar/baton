@@ -125,6 +125,24 @@ async fn pair_switch_and_reconnect() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // Rearranged and reconfigured while B is away: B catches up on reconnect.
+    a.send(Command::SetPeer {
+        id: idb.clone(),
+        patch: baton_engine::PeerPatch {
+            side: Some(Some(baton_core::Side::Bottom)),
+            ..Default::default()
+        },
+    });
+    let s = wait(&a, "a rearranged", |s| {
+        s.peers[0].side == Some(baton_core::Side::Bottom)
+    })
+    .await;
+    let mut cfg = s.config.clone();
+    cfg.monitor.enabled = false;
+    a.send(Command::SetConfig {
+        config: Box::new(cfg),
+    });
+    wait(&a, "a monitor off", |s| !s.config.monitor.enabled).await;
     // B comes back on a new ephemeral port; tell A the new address.
     let b2 = engine_keep(db.path());
     let sb2 = wait(&b2, "b2 started", |s| s.this.port != 0).await;
@@ -141,6 +159,14 @@ async fn pair_switch_and_reconnect() {
         s.peers.iter().any(|p| p.connected)
     })
     .await;
+    wait(&b2, "layout synced", |s| {
+        s.peers[0].side == Some(baton_core::Side::Top)
+    })
+    .await;
+    wait(&b2, "shared settings synced", |s| !s.config.monitor.enabled).await;
+    // A keeps its own arrangement (B's older one lost).
+    let s = wait(&a, "a unchanged", |s| s.peers[0].connected).await;
+    assert_eq!(s.peers[0].side, Some(baton_core::Side::Bottom));
 
     // Unpair from A: B loses the link too.
     a.send(Command::Unpair { id: idb.clone() });

@@ -71,6 +71,7 @@ export const snapshot: Snapshot = {
       }
     ],
     "keyboard": {
+      "builtin": false,
       "follow": true
     },
     "monitor": {
@@ -83,6 +84,7 @@ export const snapshot: Snapshot = {
     "mouse": {
       "device": "A1B2C3D4",
       "follow_manual_switch": true,
+      "forward_trackpad": false,
       "mode": "easy_switch",
       "network_fallback": true,
       "pointer_speed": 1.0,
@@ -115,9 +117,11 @@ export const snapshot: Snapshot = {
         "mouse_channel": 1,
         "name": "HP EliteBook",
         "os": "windows",
-        "side": "right"
+        "side": "right",
+        "side_stamp": 1764000000000
       }
     ],
+    "shared_stamp": 0,
     "switching": {
       "block_while_dragging": true,
       "cooldown_ms": 350,
@@ -341,6 +345,7 @@ export const commands: Command[] = [
         }
       ],
       "keyboard": {
+        "builtin": false,
         "follow": true
       },
       "monitor": {
@@ -353,6 +358,7 @@ export const commands: Command[] = [
       "mouse": {
         "device": "A1B2C3D4",
         "follow_manual_switch": true,
+        "forward_trackpad": false,
         "mode": "easy_switch",
         "network_fallback": true,
         "pointer_speed": 1.0,
@@ -385,9 +391,11 @@ export const commands: Command[] = [
           "mouse_channel": 1,
           "name": "HP EliteBook",
           "os": "windows",
-          "side": "right"
+          "side": "right",
+          "side_stamp": 1764000000000
         }
       ],
+      "shared_stamp": 0,
       "switching": {
         "block_while_dragging": true,
         "cooldown_ms": 350,

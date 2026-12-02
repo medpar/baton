@@ -189,6 +189,14 @@ pub enum Control {
     TakeOver {
         mouse_channel: Option<u8>,
     },
+    /// Settings shared by all paired computers; the newest `stamp` wins.
+    Shared(crate::config::SharedSettings),
+    /// "You are on my `side`", as arranged at `stamp` (unix ms). Sent on
+    /// every connection and change; the newest arrangement wins on both.
+    Layout {
+        side: Option<Side>,
+        stamp: u64,
+    },
 }
 
 /// Forwarded input, in the order it happened.
