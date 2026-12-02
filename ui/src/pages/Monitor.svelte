@@ -40,7 +40,7 @@
 </script>
 
 <Page title="Monitor" subtitle="Baton switches the monitor's input over DDC/CI, so the screen follows you too.">
-  <Group>
+  <Group note="This switch and “When to switch” apply to all your computers: change them on either one.">
     <Row label="Switch the monitor input" description="Turn off if each computer has its own screen.">
       <Toggle label="Switch the monitor input" checked={mc.enabled} onchange={(v) => app.setConfig((c) => (c.monitor.enabled = v))} />
     </Row>

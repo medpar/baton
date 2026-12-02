@@ -63,12 +63,14 @@ function defaultConfig(): Config {
       pointer_speed: 1,
       scroll_speed: 1,
       this_channel: 0,
+      forward_trackpad: false,
     },
-    keyboard: { follow: true },
+    keyboard: { follow: true, builtin: false },
     monitor: { enabled: true, switch_on: "always", monitor: null, input: null, delay_ms: 0 },
     clipboard: { enabled: true, images: true, max_mb: 16 },
     network: { port: 47833, discovery: true, low_latency: true },
     updates: { auto_check: true, auto_install: true },
+    shared_stamp: 0,
     peers: [
       {
         id: HP_ID,
@@ -77,6 +79,7 @@ function defaultConfig(): Config {
         fingerprint: "a3f09c1d77e051ab9e2c4d6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b",
         addresses: ["192.168.1.48:47833"],
         side: "right",
+        side_stamp: 0,
         mouse_channel: 1,
         monitor_input: 0x1b,
         key_remap: { preset: "swap_super_ctrl", custom: [] },
@@ -353,6 +356,7 @@ class MockBackend {
             for (const other of this.cfg.peers) if (other.id !== p.id && other.side === patch.side) other.side = null;
           }
           p.side = patch.side;
+          p.side_stamp = Date.now();
         }
         break;
       }
@@ -453,6 +457,7 @@ class MockBackend {
       fingerprint: "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
       addresses: [peer.address],
       side: p.incoming ? null : side,
+      side_stamp: p.incoming ? 0 : Date.now(),
       mouse_channel: null,
       monitor_input: null,
       key_remap: { preset: peer.os === "windows" ? "swap_super_ctrl" : "none", custom: [] },

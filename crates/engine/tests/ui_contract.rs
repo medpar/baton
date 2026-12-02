@@ -47,6 +47,7 @@ fn config() -> Config {
         fingerprint: "ab".repeat(32),
         addresses: vec!["192.168.1.20:47833".into()],
         side: Some(Side::Right),
+        side_stamp: 1_764_000_000_000,
         mouse_channel: Some(1),
         monitor_input: Some(0x1B),
         key_remap: KeyRemap {

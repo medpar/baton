@@ -8,17 +8,18 @@
 //! the mouse is forwarded.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use baton_core::geometry::Point;
 use baton_core::keys::{self, Key};
 use windows_sys::Win32::Foundation::{
-    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
+    WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -28,8 +29,9 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW};
 use windows_sys::Win32::UI::Input::{
-    GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-    RID_INPUT, RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEMOUSE, RegisterRawInputDevices,
+    GetRawInputData, GetRawInputDeviceInfoW, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT,
+    RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICENAME,
+    RIM_TYPEKEYBOARD, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
@@ -220,6 +222,88 @@ fn set_ctx(value: Option<Ctx>) {
     });
 }
 
+/// When an external (USB or Bluetooth) keyboard / pointing device last sent
+/// input, in `time::now_ms` (0 = not yet). Windows keeps paired Bluetooth
+/// devices listed while they are connected elsewhere, so "external devices
+/// present" is judged by recent input rather than by enumeration.
+static LAST_EXTERNAL_KEY_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_EXTERNAL_POINTER_MS: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Raw input device handle → external?
+    static EXTERNAL_DEVICES: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
+}
+
+/// External keyboard / pointer input seen within the last `window_ms`.
+pub fn recent_external_input(window_ms: u64) -> (bool, bool) {
+    let now = crate::time::now_ms();
+    let fresh = |t: u64| t != 0 && now.saturating_sub(t) <= window_ms;
+    (
+        fresh(LAST_EXTERNAL_KEY_MS.load(Ordering::Relaxed)),
+        fresh(LAST_EXTERNAL_POINTER_MS.load(Ordering::Relaxed)),
+    )
+}
+
+/// USB and Bluetooth devices carry a vendor id in their interface path:
+/// `HID#VID_046D&PID_…` (USB), `HID#{00001812-…}_Dev_VID&…` (Bluetooth LE),
+/// `HID#{00001124-…}_VID&…` (Bluetooth). A laptop's own keyboard (`ACPI#…`)
+/// and touchpad (`HID#ELAN…`, `HID#VEN_SYNA…`, I2C/SPI) have none.
+pub(crate) fn path_is_external(path: &str) -> bool {
+    let p = path.to_ascii_uppercase();
+    p.contains("VID_") || p.contains("_VID&")
+}
+
+fn device_path(device: HANDLE) -> Option<String> {
+    let mut len: u32 = 0;
+    // SAFETY: size query with a null buffer; `len` receives UTF-16 units.
+    unsafe { GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, null_mut(), &mut len) };
+    if len == 0 || len > 4096 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    // SAFETY: `buf` holds the `len` UTF-16 units Windows asked for.
+    let n = unsafe {
+        GetRawInputDeviceInfoW(device, RIDI_DEVICENAME, buf.as_mut_ptr().cast(), &mut len)
+    };
+    if n == 0 || n == u32::MAX {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..end]))
+}
+
+fn device_is_external(device: HANDLE) -> bool {
+    let key = device as usize;
+    let cached = EXTERNAL_DEVICES
+        .try_with(|m| m.try_borrow().ok().and_then(|m| m.get(&key).copied()))
+        .ok()
+        .flatten();
+    if let Some(v) = cached {
+        return v;
+    }
+    let external = device_path(device).is_some_and(|p| path_is_external(&p));
+    let _ = EXTERNAL_DEVICES.try_with(|m| {
+        if let Ok(mut m) = m.try_borrow_mut() {
+            if m.len() > 64 {
+                m.clear();
+            }
+            m.insert(key, external);
+        }
+    });
+    external
+}
+
+fn note_device_input(kind: u32, device: HANDLE) {
+    let slot = match kind {
+        RIM_TYPEKEYBOARD => &LAST_EXTERNAL_KEY_MS,
+        RIM_TYPEMOUSE => &LAST_EXTERNAL_POINTER_MS,
+        _ => return,
+    };
+    if device_is_external(device) {
+        slot.store(crate::time::now_ms().max(1), Ordering::Relaxed);
+    }
+}
+
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && lparam != 0 {
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT valid for this call.
@@ -269,11 +353,14 @@ unsafe extern "system" fn raw_wndproc(
             )
         };
         // Injected input (ours included) has no device handle.
-        if n != u32::MAX
+        let real = n != u32::MAX
             && n as usize >= size_of::<RAWINPUTHEADER>()
-            && raw.header.dwType == RIM_TYPEMOUSE
-            && !raw.header.hDevice.is_null()
-        {
+            && !raw.header.hDevice.is_null();
+        if real {
+            let (kind, device) = (raw.header.dwType, raw.header.hDevice);
+            let _ = catch_unwind(AssertUnwindSafe(|| note_device_input(kind, device)));
+        }
+        if real && raw.header.dwType == RIM_TYPEMOUSE {
             // SAFETY: dwType says the union holds a RAWMOUSE.
             let (flags, dx, dy) = unsafe {
                 (
@@ -331,26 +418,41 @@ fn create_raw_window(hinst: HINSTANCE) -> HWND {
     }
 }
 
+/// Mice (for real movement deltas) and keyboards (to tell external devices
+/// from the laptop's own). Returns whether the mouse registration worked.
 fn register_raw(hwnd: HWND) -> bool {
-    let rid = RAWINPUTDEVICE {
-        usUsagePage: 0x01,
-        usUsage: 0x02,
-        dwFlags: RIDEV_INPUTSINK,
-        hwndTarget: hwnd,
-    };
-    // SAFETY: one valid RAWINPUTDEVICE.
-    unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
+    let rids = [
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x02,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        },
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x06,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        },
+    ];
+    let size = size_of::<RAWINPUTDEVICE>() as u32;
+    // SAFETY: `rids` holds two valid RAWINPUTDEVICEs.
+    if unsafe { RegisterRawInputDevices(rids.as_ptr(), 2, size) } != 0 {
+        return true;
+    }
+    // SAFETY: the first entry alone (mouse).
+    unsafe { RegisterRawInputDevices(rids.as_ptr(), 1, size) != 0 }
 }
 
 fn unregister_raw() {
-    let rid = RAWINPUTDEVICE {
+    let rids = [0x02u16, 0x06].map(|usage| RAWINPUTDEVICE {
         usUsagePage: 0x01,
-        usUsage: 0x02,
+        usUsage: usage,
         dwFlags: RIDEV_REMOVE,
         hwndTarget: null_mut(),
-    };
-    // SAFETY: one valid RAWINPUTDEVICE.
-    unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) };
+    });
+    // SAFETY: two valid RAWINPUTDEVICEs.
+    unsafe { RegisterRawInputDevices(rids.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
 fn unhook(h: HHOOK) {

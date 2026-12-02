@@ -10,7 +10,7 @@
 </script>
 
 <Page title="Clipboard" subtitle="Copy on one computer, paste on the other. The clipboard travels with you when you switch.">
-  <Group note="Only sent to computers you paired, encrypted end to end, and only when something new was copied.">
+  <Group note="Only sent to computers you paired, encrypted end to end, and only when something new was copied. Sharing and images apply to all your computers.">
     <Row label="Share the clipboard" description="Send what you copied to the computer you switch to.">
       <Toggle label="Share the clipboard" checked={c.enabled} onchange={(v) => app.setConfig((x) => (x.clipboard.enabled = v))} />
     </Row>

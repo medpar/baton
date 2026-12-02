@@ -6,6 +6,7 @@
 mod app;
 mod cli;
 mod commands;
+mod crash;
 mod hud;
 mod ipc;
 mod logging;
@@ -23,6 +24,7 @@ fn main() {
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);
     }
+    crash::install();
     app::run();
 }
 

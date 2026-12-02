@@ -48,7 +48,7 @@ use crate::{PermissionKind, Permissions};
 
 pub use ddc::{ddc_get_input, ddc_monitors, ddc_set_input};
 pub use inject::Injector;
-pub use llhook::{HookHandle, start_hook};
+pub use llhook::{HookHandle, recent_external_input, start_hook};
 
 /// Marks input Baton injects (`dwExtraInfo`) so its own hooks can recognise it.
 pub(crate) const INJECT_MAGIC: usize = 0x4241_544F; // "BATO"

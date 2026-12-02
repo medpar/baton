@@ -61,10 +61,12 @@ export interface MouseCfg {
   pointer_speed: number;
   scroll_speed: number;
   this_channel: number | null;
+  forward_trackpad: boolean;
 }
 
 export interface KeyboardCfg {
   follow: boolean;
+  builtin: boolean;
 }
 
 export interface MonitorCfg {
@@ -99,6 +101,7 @@ export interface PeerCfg {
   fingerprint: string;
   addresses: string[];
   side: Side | null;
+  side_stamp: number;
   mouse_channel: number | null;
   monitor_input: number | null;
   key_remap: KeyRemap;
@@ -117,6 +120,7 @@ export interface Config {
   network: NetworkCfg;
   updates: UpdatesCfg;
   peers: PeerCfg[];
+  shared_stamp: number;
 }
 
 // ---------------------------------------------------------------- snapshot

@@ -54,6 +54,7 @@ enum Task {
     MiceScanned {
         paths: Vec<CString>,
         devices: Option<Vec<LogiDevice>>,
+        external: Option<baton_sys::hid::ExternalInput>,
     },
     MouseSwitched {
         result: Result<String, String>,
@@ -190,6 +191,8 @@ pub struct Engine {
     last_slow_tick: Instant,
     hotkeys_suspended_until: Option<Instant>,
     addresses: Vec<String>,
+    external_input: baton_sys::hid::ExternalInput,
+    last_external_check: Instant,
     dirty: bool,
 }
 
@@ -320,6 +323,8 @@ impl Engine {
             last_slow_tick: long_ago,
             hotkeys_suspended_until: None,
             addresses: local_addresses(),
+            external_input: baton_sys::hid::ExternalInput::default(),
+            last_external_check: long_ago,
             dirty: true,
         };
         Ok((
@@ -575,14 +580,30 @@ impl Engine {
         self.shared.set_edges_enabled(edges);
 
         let target_ok = !active_here && self.is_connected(&self.active);
-        let fk = target_ok && !paused && self.cfg.keyboard.follow;
+        // Without hardware (tests) every device counts as external.
+        let ext = if self.opts.hardware {
+            self.external_input
+        } else {
+            baton_sys::hid::ExternalInput {
+                keyboard: true,
+                pointer: true,
+            }
+        };
+        let kb = &self.cfg.keyboard;
+        let fk = target_ok && !paused && kb.follow && (ext.keyboard || kb.builtin);
+        let m = &self.cfg.mouse;
+        // The Logitech mouse normally hops by itself; local pointer input is
+        // forwarded only when it is still here (hop impossible), in network
+        // mode with an external mouse, or when the trackpad is opted in.
+        let mouse_here = self.managed_mouse().is_some() || !self.opts.hardware;
         let fm = target_ok
             && !paused
-            && match self.cfg.mouse.mode {
-                MouseMode::Network => true,
-                MouseMode::EasySwitch => self.cfg.mouse.network_fallback,
-                MouseMode::Off => false,
-            };
+            && (m.forward_trackpad
+                || match m.mode {
+                    MouseMode::Network => ext.pointer,
+                    MouseMode::EasySwitch => m.network_fallback && mouse_here,
+                    MouseMode::Off => false,
+                });
         let (_, was_fm) = self.shared.forwarding();
         self.shared.set_forwarding(fk, fm);
         if self.opts.hardware && was_fm != fm {
@@ -774,6 +795,12 @@ impl Engine {
 
     fn set_config(&mut self, mut new: Config) {
         new.peers = std::mem::take(&mut self.cfg.peers);
+        let shared_changed = !new.shared().same_values(&self.cfg.shared());
+        new.shared_stamp = if shared_changed {
+            unix_ms()
+        } else {
+            self.cfg.shared_stamp
+        };
         let name_changed = new.general.name != self.cfg.general.name;
         let port_changed = new.network.port != self.cfg.network.port;
         new.sanitize();
@@ -790,7 +817,19 @@ impl Engine {
                 message: "The new port is used after Baton restarts".into(),
             });
         }
+        if shared_changed {
+            self.broadcast_shared();
+        }
         self.apply_hook_config();
+    }
+
+    fn broadcast_shared(&self) {
+        let shared = self.cfg.shared();
+        for pid in self.peer_links.keys() {
+            if let Some(l) = self.peer_link(pid) {
+                l.send(Control::Shared(shared));
+            }
+        }
     }
 
     fn patch_peer(&mut self, id: &str, patch: PeerPatch) {
@@ -816,13 +855,80 @@ impl Engine {
             p.addresses = a;
         }
         if let Some(side) = patch.side {
-            self.cfg.set_peer_side(id, side);
-            if let Some(l) = self.peer_link(id) {
-                l.send(Control::SideSync { side });
-            }
+            self.place_peer(id, side);
         }
         self.save_config();
         self.apply_hook_config();
+    }
+
+    /// The user put `id` on `side`: remember when, and tell every computer
+    /// whose place changed (placing one can unplace another).
+    fn place_peer(&mut self, id: &str, side: Option<Side>) {
+        let before: Vec<(String, Option<Side>)> = self
+            .cfg
+            .peers
+            .iter()
+            .map(|p| (p.id.clone(), p.side))
+            .collect();
+        self.cfg.set_peer_side(id, side);
+        let stamp = unix_ms();
+        for (pid, old) in before {
+            let now = match self.cfg.peer_mut(&pid) {
+                Some(p) if p.side != old || pid == id => {
+                    p.side_stamp = stamp;
+                    p.side
+                }
+                _ => continue,
+            };
+            if let Some(l) = self.peer_link(&pid) {
+                l.send(Control::Layout { side: now, stamp });
+            }
+        }
+    }
+
+    /// The other computer's view of where we sit relative to each other.
+    fn on_layout(&mut self, pid: &str, side: Option<Side>, stamp: u64) {
+        let Some(p) = self.cfg.peer(pid) else { return };
+        let theirs = side.map(Side::opposite);
+        let (mine, my_stamp) = (p.side, p.side_stamp);
+        if theirs == mine {
+            if stamp > my_stamp {
+                if let Some(p) = self.cfg.peer_mut(pid) {
+                    p.side_stamp = stamp;
+                }
+                self.save_config();
+            }
+            return;
+        }
+        // Newer wins. Same age (never arranged since syncing existed): a
+        // placed computer beats an unplaced one, then the smaller id wins, so
+        // both computers reach the same answer.
+        let adopt = stamp > my_stamp
+            || (stamp == my_stamp
+                && match (theirs.is_some(), mine.is_some()) {
+                    (true, false) => true,
+                    (false, true) => false,
+                    _ => self.id.device_id.as_str() > pid,
+                });
+        if adopt {
+            self.cfg.set_peer_side(pid, theirs);
+            if let Some(p) = self.cfg.peer_mut(pid) {
+                p.side_stamp = stamp;
+            }
+            tracing::info!(
+                "layout from {}: it sits {:?} of this computer",
+                self.peer_name(pid),
+                theirs
+            );
+            self.save_config();
+            self.apply_hook_config();
+            self.dirty = true;
+        } else if let Some(l) = self.peer_link(pid) {
+            l.send(Control::Layout {
+                side: mine,
+                stamp: my_stamp,
+            });
+        }
     }
 
     // ------------------------------------------------------------------
@@ -961,6 +1067,16 @@ impl Engine {
             mouse_moving: mouse_plan.is_some(),
             monitor: monitor_plan.is_some(),
         });
+        tracing::info!(
+            "asking {} to take over ({reason:?}; mouse {}, monitor {:?})",
+            self.peer_name(&dest),
+            if mouse_plan.is_some() {
+                "hops"
+            } else {
+                "stays"
+            },
+            monitor_plan
+        );
         self.out_switch = Some(OutSwitch {
             id,
             dest,
@@ -1105,6 +1221,20 @@ impl Engine {
             if delay > 0 {
                 std::thread::sleep(Duration::from_millis(delay as u64));
             }
+            // Re-selecting the current input makes some monitors blank or
+            // re-sync, so only switch when it actually changes.
+            if let Ok(cur) = platform::ddc_get_input(sel.as_deref()) {
+                if cur == input {
+                    tracing::info!("monitor already shows input 0x{input:02X}");
+                    let _ = tx.send(Task::MonitorSet {
+                        input,
+                        result: Ok(()),
+                        ask_peers: false,
+                    });
+                    return;
+                }
+            }
+            tracing::info!("switching monitor to input 0x{input:02X}");
             let r = platform::ddc_set_input(sel.as_deref(), input).map_err(|e| e.to_string());
             let _ = tx.send(Task::MonitorSet {
                 input,
@@ -1149,17 +1279,39 @@ impl Engine {
         if full {
             self.last_full_scan = Instant::now();
         }
+        // External keyboards/mice decide what this computer forwards; a
+        // full HID enumeration is cheap but not free, so every few seconds.
+        let check_external = !baton_sys::hid::EXTERNAL_INPUT_IS_CHEAP
+            && self.last_external_check.elapsed() > Duration::from_secs(4);
+        if check_external {
+            self.last_external_check = Instant::now();
+        }
         tokio::task::spawn_blocking(move || {
-            let paths: Vec<CString> = baton_sys::hid::scan()
-                .map(|c| c.into_iter().map(|c| c.path).collect())
-                .unwrap_or_default();
-            let changed = paths != known;
-            let devices = if full || changed {
-                Some(baton_sys::hid::probe_all())
-            } else {
-                None
-            };
-            let _ = tx.send(Task::MiceScanned { paths, devices });
+            // A HID backend panic must not leave `scan_in_flight` set forever.
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let paths: Vec<CString> = baton_sys::hid::scan()
+                    .map(|c| c.into_iter().map(|c| c.path).collect())
+                    .unwrap_or_default();
+                let changed = paths != known;
+                let devices = if full || changed {
+                    Some(baton_sys::hid::probe_all())
+                } else {
+                    None
+                };
+                let external = (check_external
+                    || (!baton_sys::hid::EXTERNAL_INPUT_IS_CHEAP && (full || changed)))
+                    .then(baton_sys::hid::external_input);
+                (paths, devices, external)
+            }));
+            let (paths, devices, external) = res.unwrap_or_else(|_| {
+                tracing::error!("device scan panicked");
+                (known, None, None)
+            });
+            let _ = tx.send(Task::MiceScanned {
+                paths,
+                devices,
+                external,
+            });
         });
     }
 
@@ -1425,8 +1577,10 @@ impl Engine {
         let lid = handle.id;
         match peer {
             Some(pid) => {
-                // Keep a single connection per peer: the one dialed by the
-                // computer with the smaller device id wins.
+                // Keep a single connection per peer. When the same computer
+                // dials again it has lost the old link (restart, network
+                // change), so the new one wins. When both dialed at once, the
+                // link dialed by the smaller device id wins on both sides.
                 if let Some(&old) = self.peer_links.get(&pid) {
                     let old_alive = self.links.get(&old).is_some_and(|l| !l.handle.is_closed());
                     if old_alive {
@@ -1436,12 +1590,19 @@ impl Engine {
                             .get(&old)
                             .map(|l| l.handle.outbound)
                             .unwrap_or(false);
-                        let keep_new =
-                            outbound == preferred_outbound && old_out != preferred_outbound;
+                        let keep_new = outbound == old_out || outbound == preferred_outbound;
                         if !keep_new {
+                            tracing::info!(
+                                "keeping the existing link to {}; closing the duplicate",
+                                self.peer_name(&pid)
+                            );
                             handle.close("duplicate connection");
                             return;
                         }
+                        tracing::info!(
+                            "replacing the link to {} with a newer one",
+                            self.peer_name(&pid)
+                        );
                         if let Some(o) = self.links.remove(&old) {
                             o.handle.close("replaced");
                         }
@@ -1459,6 +1620,13 @@ impl Engine {
                 self.last_status.remove(&pid);
                 self.next_dial.remove(&pid);
                 handle.send(Control::Hello(self.hello()));
+                handle.send(Control::Shared(self.cfg.shared()));
+                if let Some(p) = self.cfg.peer(&pid) {
+                    handle.send(Control::Layout {
+                        side: p.side,
+                        stamp: p.side_stamp,
+                    });
+                }
                 if let Some(p) = self.cfg.peer_mut(&pid) {
                     let a = remote.to_string();
                     if p.addresses.first() != Some(&a) {
@@ -1670,14 +1838,9 @@ impl Engine {
                 }
             }
             Control::MonitorSet { input } => self.set_monitor(input, false),
-            Control::SideSync { side } => {
-                let mine = side.map(Side::opposite);
-                if self.cfg.peer(pid).is_some_and(|p| p.side != mine) {
-                    self.cfg.set_peer_side(pid, mine);
-                    self.save_config();
-                    self.apply_hook_config();
-                }
-            }
+            // From Baton 0.1.1, sent only when arranged by hand: it's fresh.
+            Control::SideSync { side } => self.on_layout(pid, side, unix_ms()),
+            Control::Layout { side, stamp } => self.on_layout(pid, side, stamp),
             Control::Ping { nonce } => {
                 if let Some(l) = self.peer_link(pid) {
                     l.send(Control::Pong { nonce });
@@ -1687,6 +1850,44 @@ impl Engine {
                 if !self.is_active() && self.cfg.general.keep_awake && self.opts.hardware {
                     platform::declare_user_activity();
                 }
+            }
+            Control::Shared(theirs) => {
+                let mine = self.cfg.shared();
+                if theirs.same_values(&mine) {
+                    return;
+                }
+                let next = if theirs.stamp > mine.stamp {
+                    theirs
+                } else if theirs.stamp < mine.stamp {
+                    if let Some(l) = self.peer_link(pid) {
+                        l.send(Control::Shared(mine));
+                    }
+                    return;
+                } else {
+                    // Same age (e.g. both edited before syncing existed):
+                    // merge towards "off", the same way on both computers.
+                    baton_core::config::SharedSettings {
+                        stamp: mine.stamp,
+                        monitor_enabled: mine.monitor_enabled && theirs.monitor_enabled,
+                        monitor_switch_on: if mine.monitor_switch_on
+                            == MonitorSwitchOn::ShortcutsOnly
+                            || theirs.monitor_switch_on == MonitorSwitchOn::ShortcutsOnly
+                        {
+                            MonitorSwitchOn::ShortcutsOnly
+                        } else {
+                            MonitorSwitchOn::Always
+                        },
+                        clipboard_enabled: mine.clipboard_enabled && theirs.clipboard_enabled,
+                        clipboard_images: mine.clipboard_images && theirs.clipboard_images,
+                    }
+                };
+                tracing::info!(
+                    "monitor/clipboard settings synced with {}",
+                    self.peer_name(pid)
+                );
+                self.cfg.apply_shared(&next);
+                self.save_config();
+                self.apply_hook_config();
             }
             Control::TakeOver { mouse_channel } => {
                 let pid = pid.to_string();
@@ -1938,6 +2139,7 @@ impl Engine {
             fingerprint: p.fingerprint.clone(),
             addresses: vec![p.remote.to_string()],
             side,
+            side_stamp: if side.is_some() { unix_ms() } else { 0 },
             key_remap: if p.peer_os != Os::current() && Os::current() == Os::Macos {
                 baton_core::keys::KeyRemap::swap_super_ctrl()
             } else {
@@ -1951,8 +2153,10 @@ impl Engine {
             let h = l.handle.clone();
             self.peer_links.insert(p.peer_id.clone(), p.link);
             h.send(Control::Hello(self.hello()));
+            h.send(Control::Shared(self.cfg.shared()));
             if side.is_some() {
-                h.send(Control::SideSync { side });
+                let stamp = self.cfg.peer(&p.peer_id).map(|x| x.side_stamp).unwrap_or(0);
+                h.send(Control::Layout { side, stamp });
             }
         }
         self.apply_hook_config();
@@ -2023,6 +2227,9 @@ impl Engine {
                     Err(e) => {
                         if let Some(pid) = peer {
                             let n = self.next_dial.get(&pid).map(|(_, n)| *n + 1).unwrap_or(1);
+                            if n == 1 || n % 20 == 0 {
+                                tracing::info!("cannot reach {}: {e}", self.peer_name(&pid));
+                            }
                             let wait = Duration::from_secs((1u64 << n.min(4)).min(15));
                             self.next_dial.insert(pid, (Instant::now() + wait, n));
                         } else if pairing.is_some() {
@@ -2031,7 +2238,16 @@ impl Engine {
                     }
                 }
             }
-            Task::MiceScanned { paths, devices } => self.on_mice_scanned(paths, devices),
+            Task::MiceScanned {
+                paths,
+                devices,
+                external,
+            } => {
+                if let Some(ext) = external {
+                    self.set_external_input(ext);
+                }
+                self.on_mice_scanned(paths, devices)
+            }
             Task::MouseSwitched { result } => match result {
                 Ok(name) => tracing::info!("{name} sent to the other computer"),
                 Err(e) => {
@@ -2122,8 +2338,23 @@ impl Engine {
         }
     }
 
+    fn set_external_input(&mut self, ext: baton_sys::hid::ExternalInput) {
+        if ext != self.external_input {
+            tracing::info!(
+                "external input devices in use: keyboard={} pointer={}",
+                ext.keyboard,
+                ext.pointer
+            );
+            self.external_input = ext;
+            self.apply_hook_config();
+        }
+    }
+
     fn on_tick(&mut self) {
         let now = Instant::now();
+        if baton_sys::hid::EXTERNAL_INPUT_IS_CHEAP && self.opts.hardware {
+            self.set_external_input(baton_sys::hid::external_input());
+        }
         // Switch timeouts.
         if let Some(s) = &self.out_switch {
             if !s.accepted && s.sent_at.elapsed() > SWITCH_ACCEPT_TIMEOUT {
@@ -2391,4 +2622,11 @@ fn baton_net_short(fp: &str) -> String {
         .map(|c| c.iter().collect::<String>())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }

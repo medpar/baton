@@ -114,6 +114,12 @@
 
   <Group title="Behavior">
     <Row
+      label="Include this laptop's own trackpad"
+      description="Off: the trackpad keeps controlling this laptop while another computer is in use."
+    >
+      <Toggle label="Trackpad follows" checked={m.forward_trackpad} onchange={(v) => app.setConfig((c) => (c.mouse.forward_trackpad = v))} />
+    </Row>
+    <Row
       label="Use the network when Easy-Switch can't"
       description="If the other computer's channel is unknown or the mouse isn't reachable, forward its movement instead."
       disabled={m.mode !== "easy_switch"}
@@ -161,9 +167,19 @@
     </Row>
   </Group>
 
-  <Group title="Keyboard" note="Your keyboard stays connected to this computer; Baton sends what you type to the computer in use.">
-    <Row label="Send keys to the computer in use" description="Turn off to keep this computer's keyboard here when you switch.">
+  <Group
+    title="Keyboard"
+    note="Keyboards like the NuPhy Air can't be switched between computers by software, so your keyboard stays paired to its computer and Baton sends what you type to the computer in use. Its profile light doesn't change."
+  >
+    <Row label="Send keys to the computer in use" description="External USB and Bluetooth keyboards connected here follow you when you switch.">
       <Toggle label="Keyboard follows" checked={kb.follow} onchange={(v) => app.setConfig((c) => (c.keyboard.follow = v))} />
+    </Row>
+    <Row
+      label="Include this laptop's own keyboard"
+      description="Off: the built-in keyboard keeps typing on this laptop, whichever computer is in use."
+      disabled={!kb.follow}
+    >
+      <Toggle label="Built-in keyboard follows" checked={kb.builtin} disabled={!kb.follow} onchange={(v) => app.setConfig((c) => (c.keyboard.builtin = v))} />
     </Row>
     {#each snap.peers as p (p.id)}
       <Row label={`Modifier keys on ${p.name}`} description={remapHelp(p.os)} disabled={!kb.follow}>
