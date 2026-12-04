@@ -105,6 +105,26 @@ pub fn external_pointer_active_within(ms: u64) -> bool {
 /// `external_input` is free to call here (no device enumeration).
 pub const EXTERNAL_INPUT_IS_CHEAP: bool = cfg!(windows);
 
+/// Windows keeps listing a paired Bluetooth mouse while it is connected to
+/// another computer, so a changed device list does not show it coming or
+/// going: ask the mouse instead ([`host_info_at`]), and look for it when
+/// a Logitech mouse moves ([`logitech_pointer_active_within`]).
+pub const LISTS_ABSENT_DEVICES: bool = cfg!(windows);
+
+/// A Logitech mouse moved within the last `ms` milliseconds (Windows, from
+/// raw input); elsewhere always `false`.
+pub fn logitech_pointer_active_within(ms: u64) -> bool {
+    #[cfg(windows)]
+    {
+        crate::platform::recent_logitech_pointer(ms)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ms;
+        false
+    }
+}
+
 /// macOS: connected USB/Bluetooth keyboards and pointers (IOKit drops
 /// Bluetooth devices when they disconnect). Windows lists paired Bluetooth
 /// devices even while they are connected to another computer, so there it
@@ -357,6 +377,19 @@ pub fn probe_all() -> Vec<LogiDevice> {
         });
     }
     out
+}
+
+/// The Easy-Switch state of a device already found by a scan: two short
+/// requests instead of a full probe. `None` when it does not answer (it is
+/// connected to another computer).
+pub fn host_info_at(c: &Candidate) -> Option<HostInfo> {
+    Hidpp::open(c).ok()?.host_info().ok().flatten()
+}
+
+/// Send a device already found by a scan to `channel`, without probing
+/// every device first.
+pub fn switch_device_at(c: &Candidate, channel: u8) -> Result<(), HidError> {
+    Hidpp::open(c)?.set_host(channel)
 }
 
 /// Send the device with `unit_id` (or the first Easy-Switch device) to
