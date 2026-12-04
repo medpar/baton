@@ -228,10 +228,18 @@ fn set_ctx(value: Option<Ctx>) {
 /// present" is judged by recent input rather than by enumeration.
 static LAST_EXTERNAL_KEY_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_EXTERNAL_POINTER_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_LOGITECH_POINTER_MS: AtomicU64 = AtomicU64::new(0);
+
+/// What a raw input device is.
+#[derive(Clone, Copy, Default)]
+struct DeviceKind {
+    external: bool,
+    logitech: bool,
+}
 
 thread_local! {
-    /// Raw input device handle → external?
-    static EXTERNAL_DEVICES: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
+    /// Raw input device handle → what it is.
+    static DEVICES: RefCell<HashMap<usize, DeviceKind>> = RefCell::new(HashMap::new());
 }
 
 /// External keyboard / pointer input seen within the last `window_ms`.
@@ -244,6 +252,14 @@ pub fn recent_external_input(window_ms: u64) -> (bool, bool) {
     )
 }
 
+/// A Logitech mouse moved within the last `window_ms`. Windows keeps a
+/// paired Bluetooth mouse listed while it is connected to another computer,
+/// so its input is the quick sign that it is connected here now.
+pub fn recent_logitech_pointer(window_ms: u64) -> bool {
+    let t = LAST_LOGITECH_POINTER_MS.load(Ordering::Relaxed);
+    t != 0 && crate::time::now_ms().saturating_sub(t) <= window_ms
+}
+
 /// USB and Bluetooth devices carry a vendor id in their interface path:
 /// `HID#VID_046D&PID_…` (USB), `HID#{00001812-…}_Dev_VID&…` (Bluetooth LE),
 /// `HID#{00001124-…}_VID&…` (Bluetooth). A laptop's own keyboard (`ACPI#…`)
@@ -251,6 +267,18 @@ pub fn recent_external_input(window_ms: u64) -> (bool, bool) {
 pub(crate) fn path_is_external(path: &str) -> bool {
     let p = path.to_ascii_uppercase();
     p.contains("VID_") || p.contains("_VID&")
+}
+
+/// Logitech's vendor id 046D: `VID_046D` (USB), `_VID&02046D` (Bluetooth LE,
+/// with the Bluetooth SIG source prefix) or `_VID&0002046D` (Bluetooth).
+pub(crate) fn path_is_logitech(path: &str) -> bool {
+    let p = path.to_ascii_uppercase();
+    p.contains("VID_046D")
+        || p.split("_VID&").skip(1).any(|rest| {
+            rest.split(['_', '&', '#'])
+                .next()
+                .is_some_and(|v| v.ends_with("046D"))
+        })
 }
 
 fn device_path(device: HANDLE) -> Option<String> {
@@ -272,35 +300,45 @@ fn device_path(device: HANDLE) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..end]))
 }
 
-fn device_is_external(device: HANDLE) -> bool {
+fn device_kind(device: HANDLE) -> DeviceKind {
     let key = device as usize;
-    let cached = EXTERNAL_DEVICES
+    let cached = DEVICES
         .try_with(|m| m.try_borrow().ok().and_then(|m| m.get(&key).copied()))
         .ok()
         .flatten();
     if let Some(v) = cached {
         return v;
     }
-    let external = device_path(device).is_some_and(|p| path_is_external(&p));
-    let _ = EXTERNAL_DEVICES.try_with(|m| {
+    let kind = device_path(device)
+        .map(|p| DeviceKind {
+            external: path_is_external(&p),
+            logitech: path_is_logitech(&p),
+        })
+        .unwrap_or_default();
+    let _ = DEVICES.try_with(|m| {
         if let Ok(mut m) = m.try_borrow_mut() {
             if m.len() > 64 {
                 m.clear();
             }
-            m.insert(key, external);
+            m.insert(key, kind);
         }
     });
-    external
+    kind
 }
 
 fn note_device_input(kind: u32, device: HANDLE) {
-    let slot = match kind {
-        RIM_TYPEKEYBOARD => &LAST_EXTERNAL_KEY_MS,
-        RIM_TYPEMOUSE => &LAST_EXTERNAL_POINTER_MS,
+    let (slot, mouse) = match kind {
+        RIM_TYPEKEYBOARD => (&LAST_EXTERNAL_KEY_MS, false),
+        RIM_TYPEMOUSE => (&LAST_EXTERNAL_POINTER_MS, true),
         _ => return,
     };
-    if device_is_external(device) {
-        slot.store(crate::time::now_ms().max(1), Ordering::Relaxed);
+    let d = device_kind(device);
+    if d.external {
+        let now = crate::time::now_ms().max(1);
+        slot.store(now, Ordering::Relaxed);
+        if mouse && d.logitech {
+            LAST_LOGITECH_POINTER_MS.store(now, Ordering::Relaxed);
+        }
     }
 }
 
@@ -575,5 +613,27 @@ pub fn start_hook(shared: Arc<HookShared>, tx: EventTx) -> Result<HookHandle, Sy
             Err(SysError::Permission(e))
         }
         Err(_) => Err(SysError::Other("input hook thread exited".into())),
+    }
+}
+
+#[cfg(test)]
+mod device_path_tests {
+    use super::{path_is_external, path_is_logitech};
+
+    #[test]
+    fn classifies_device_paths() {
+        let mx_ble = r"\\?\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02046d_PID&b034_REV&0007_e1b2c3d4e5f6&Col01#a&1b2c3d4&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}";
+        let logi_usb = r"\\?\HID#VID_046D&PID_C52B&MI_00#7&2a3b4c5d&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}";
+        let classic_bt = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002046d_PID&b015&Col01#8&1a2b3c&0&0000#{378de44c}";
+        let nuphy_ble = r"\\?\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&0219fa_PID&0b11_REV&0001#{378de44c}";
+        let touchpad = r"\\?\HID#ELAN0788&Col02#5&2b4c1a7&0&0001#{378de44c}";
+        let keyboard = r"\\?\ACPI#HPQ8002#4&1a2b3c4d&0#{884b96c3}";
+        for p in [mx_ble, logi_usb, classic_bt] {
+            assert!(path_is_external(p) && path_is_logitech(p), "{p}");
+        }
+        assert!(path_is_external(nuphy_ble) && !path_is_logitech(nuphy_ble));
+        for p in [touchpad, keyboard] {
+            assert!(!path_is_external(p) && !path_is_logitech(p), "{p}");
+        }
     }
 }

@@ -57,6 +57,7 @@ enum Task {
         external: Option<baton_sys::hid::ExternalInput>,
     },
     MouseSwitched {
+        /// Unit id of the mouse that was sent away.
         result: Result<String, String>,
     },
     MonitorRead {
@@ -180,6 +181,11 @@ pub struct Engine {
     scan_in_flight: bool,
     last_scan: Instant,
     last_full_scan: Instant,
+    /// Windows: when the mouse was last asked whether it is still here.
+    last_verify: Instant,
+    /// Windows: no looking for the mouse before this (it was just sent
+    /// away, or the last look found nothing).
+    arrival_probe_at: Instant,
 
     monitor: MonitorState,
     displays: Vec<Display>,
@@ -326,6 +332,8 @@ impl Engine {
             scan_in_flight: false,
             last_scan: long_ago,
             last_full_scan: long_ago,
+            last_verify: long_ago,
+            arrival_probe_at: long_ago,
             monitor: MonitorState::default(),
             displays: Vec::new(),
             last_hook_cfg: None,
@@ -430,7 +438,7 @@ impl Engine {
         self.try_start_hook();
         self.apply_hook_config();
         if self.opts.hardware {
-            self.spawn_mouse_scan(true);
+            self.spawn_mouse_scan(true, None);
             self.spawn_monitor_read(false);
         }
         self.dial_missing();
@@ -765,7 +773,7 @@ impl Engine {
             Command::Unpair { id } => self.unpair(&id),
             Command::DetectMonitorInput => self.spawn_monitor_read(true),
             Command::RefreshDevices => {
-                self.spawn_mouse_scan(true);
+                self.spawn_mouse_scan(true, None);
                 self.spawn_monitor_read(false);
                 self.refresh_displays();
             }
@@ -1259,13 +1267,7 @@ impl Engine {
         let reason = s.reason;
         self.set_active(dest.clone());
         if let Some((unit, ch)) = mouse_plan {
-            let tx = self.task_tx.clone();
-            tokio::task::spawn_blocking(move || {
-                let r = baton_sys::hid::switch_device(Some(&unit), ch)
-                    .map(|d| d.name)
-                    .map_err(|e| e.to_string());
-                let _ = tx.send(Task::MouseSwitched { result: r });
-            });
+            self.send_mouse(unit, ch);
         } else {
             self.out_switch = None;
         }
@@ -1423,7 +1425,33 @@ impl Engine {
     // Devices
     // ------------------------------------------------------------------
 
-    fn spawn_mouse_scan(&mut self, full: bool) {
+    /// Send the mouse to Easy-Switch `channel`; reports `Task::MouseSwitched`.
+    fn send_mouse(&mut self, unit: String, channel: u8) {
+        let known = self
+            .mice
+            .iter()
+            .find(|d| d.unit_id == unit)
+            .map(|d| d.candidate.clone());
+        let tx = self.task_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            // The mouse found by the last scan answers at once; probe every
+            // device only if it does not.
+            let quick =
+                known.is_some_and(|c| baton_sys::hid::switch_device_at(&c, channel).is_ok());
+            let r = if quick {
+                Ok(unit)
+            } else {
+                baton_sys::hid::switch_device(Some(&unit), channel)
+                    .map(|d| d.unit_id)
+                    .map_err(|e| e.to_string())
+            };
+            let _ = tx.send(Task::MouseSwitched { result: r });
+        });
+    }
+
+    /// Look for Logitech devices. `full` probes them all; `verify` asks only
+    /// that one whether it is still connected, and probes all if not.
+    fn spawn_mouse_scan(&mut self, full: bool, verify: Option<baton_sys::hid::Candidate>) {
         if !self.opts.hardware || self.scan_in_flight {
             return;
         }
@@ -1448,11 +1476,11 @@ impl Engine {
                     .map(|c| c.into_iter().map(|c| c.path).collect())
                     .unwrap_or_default();
                 let changed = paths != known;
-                let devices = if full || changed {
-                    Some(baton_sys::hid::probe_all())
-                } else {
-                    None
-                };
+                // `verify`: a mouse that stopped answering has left.
+                let devices = (full
+                    || changed
+                    || verify.is_some_and(|c| baton_sys::hid::host_info_at(&c).is_none()))
+                .then(baton_sys::hid::probe_all);
                 let external = (check_external
                     || (!baton_sys::hid::EXTERNAL_INPUT_IS_CHEAP && (full || changed)))
                     .then(baton_sys::hid::external_input);
@@ -1473,7 +1501,25 @@ impl Engine {
     fn on_mice_scanned(&mut self, paths: Vec<CString>, devices: Option<Vec<LogiDevice>>) {
         self.scan_in_flight = false;
         self.mouse_paths = paths;
-        let Some(devices) = devices else { return };
+        let Some(mut devices) = devices else { return };
+        // A mouse connected here reports this computer's channel. One that
+        // reports another computer's channel is on its way there (Windows
+        // can still reach it for a moment): not here.
+        let mine = self.cfg.mouse.this_channel;
+        let theirs: Vec<u8> = self
+            .cfg
+            .peers
+            .iter()
+            .filter_map(|p| p.mouse_channel)
+            .collect();
+        let managed = self.cfg.mouse.device.clone();
+        devices.retain(|d| {
+            // Channel numbers are the managed mouse's; other devices may be
+            // paired on other channels.
+            managed.as_ref().is_some_and(|u| *u != d.unit_id)
+                || mine == Some(d.host.current)
+                || !theirs.contains(&d.host.current)
+        });
         let had = self.managed_mouse().map(|m| m.unit_id.clone());
         self.mice = devices;
         if !self.mice.is_empty() && !self.hidpp_seen {
@@ -2092,9 +2138,7 @@ impl Engine {
                 if let (Some(ch), Some(m)) = (mouse_channel, self.managed_mouse()) {
                     if self.opts.hardware && ch != m.host.current {
                         let unit = m.unit_id.clone();
-                        tokio::task::spawn_blocking(move || {
-                            let _ = baton_sys::hid::switch_device(Some(&unit), ch);
-                        });
+                        self.send_mouse(unit, ch);
                     }
                 }
             }
@@ -2446,7 +2490,24 @@ impl Engine {
                 self.on_mice_scanned(paths, devices)
             }
             Task::MouseSwitched { result } => match result {
-                Ok(name) => tracing::info!("{name} sent to the other computer"),
+                Ok(unit) => {
+                    let name = self
+                        .mice
+                        .iter()
+                        .find(|d| d.unit_id == unit)
+                        .map_or_else(|| "The mouse".to_string(), |d| d.name.clone());
+                    tracing::info!("{name} sent to the other computer");
+                    if baton_sys::hid::LISTS_ABSENT_DEVICES {
+                        // Windows keeps listing it, so no scan would notice
+                        // it leaving; and while it disconnects it can still
+                        // send a little input, which must not read as it
+                        // arriving.
+                        self.mice.retain(|d| d.unit_id != unit);
+                        self.arrival_probe_at = Instant::now() + Duration::from_secs(4);
+                        self.dirty = true;
+                        self.apply_hook_config();
+                    }
+                }
                 Err(e) => {
                     self.out_switch = None;
                     self.error(format!("Could not move the mouse: {e}"));
@@ -2620,9 +2681,33 @@ impl Engine {
         } else {
             Duration::from_secs(1)
         };
-        if self.last_scan.elapsed() >= scan_every {
-            let full = self.last_full_scan.elapsed() > Duration::from_secs(300);
-            self.spawn_mouse_scan(full);
+        if self.last_scan.elapsed() >= scan_every && !self.scan_in_flight && self.opts.hardware {
+            let mut full = self.last_full_scan.elapsed() > Duration::from_secs(300);
+            let mut verify = None;
+            if baton_sys::hid::LISTS_ABSENT_DEVICES {
+                match self.managed_mouse().map(|m| m.candidate.clone()) {
+                    // Waiting for the mouse, or a Logitech mouse moved
+                    // here: look for it.
+                    None => {
+                        if self.in_switch.is_some() {
+                            full = true;
+                        } else if now >= self.arrival_probe_at
+                            && baton_sys::hid::logitech_pointer_active_within(2_000)
+                        {
+                            full = true;
+                            self.arrival_probe_at = now + Duration::from_secs(3);
+                        }
+                    }
+                    // Here: ask it every few seconds whether it still is.
+                    Some(c) => {
+                        if self.last_verify.elapsed() >= Duration::from_secs(4) {
+                            self.last_verify = now;
+                            verify = Some(c);
+                        }
+                    }
+                }
+            }
+            self.spawn_mouse_scan(full, verify);
         }
         // Activity heartbeat so the computer forwarding its keyboard stays unlocked.
         if self.is_active()
